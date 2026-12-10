@@ -55,7 +55,7 @@ model.define(
 
 # --- Graph construction: infrastructure-level undirected weighted ---
 
-graph = Graph(model, directed=False, weighted=True, node_concept=Site, aggregator="sum")
+graph = Graph(model, directed=False, weighted=True, node_concept=Site, aggregator="sum", name="supply_net")
 
 op = Operation.ref()
 site1, site2 = Site.ref(), Site.ref()

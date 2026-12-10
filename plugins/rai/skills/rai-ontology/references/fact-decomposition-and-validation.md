@@ -54,10 +54,12 @@ Supplier.route_cost = model.Property(f"{Supplier} ships to {Warehouse} at {Float
 # Fix: split into two independent declarations
 Supplier.shipping_cost = model.Property(f"{Supplier} has {Float:shipping_cost}")
 Supplier.ships_to = model.Relationship(f"{Supplier} ships to {Warehouse}")
+```
 
+```python
 # PASSES minimum key span: cost depends on BOTH Supplier and Warehouse
 # The (Supplier, Warehouse) pair is the minimal key -- keep as ternary
-Route.cost = model.Property(f"{Supplier} to {Warehouse} costs {Float:cost}")
+Supplier.route_cost = model.Property(f"{Supplier} to {Warehouse} costs {Float:cost}")
 ```
 
 ### Functional dependency as a splittability signal
@@ -74,11 +76,11 @@ Given a proposed declaration with fields `{A, B, C, D}`, if `A -> C` holds indep
 # then Department is independent of the Project assignment
 Employee.department = model.Property(f"{Employee} in {Department:department}")
 Employee.assigned = model.Property(f"{Employee} on {Project} as {String:role}")
+```
 
+```python
 # vs. if Department depends on the Project assignment (matrix org), keep together
-ProjectAssignment.info = model.Property(
-    f"{Employee} on {Project} in {Department} as {String:role}"
-)
+Employee.assigned = model.Property(f"{Employee} on {Project} in {Department} as {String:role}")
 ```
 
 **Signal:** If you can fill in a column value knowing only a subset of the key columns, there's a hidden FD and the association should be split.
@@ -163,8 +165,7 @@ Order.placed_by = model.Property(f"{Order} placed by {Customer:customer}")
 #    If this can happen, placed_by should be Relationship, not Property
 
 # 3. Run a minimal load to confirm
-model.define(Order.new(id=test_table.order_id))
-model.define(Order.amount(test_table.amount)).where(Order.id == test_table.order_id)
+model.define(Order.new(id=test_table.order_id, amount=test_table.amount))
 result = model.select(Order.id, Order.amount).to_df()
 assert len(result) > 0, "Population check: no entities loaded"
 ```
@@ -214,7 +215,7 @@ Model verbalizations:
 1. "Each Order has exactly one amount (Float)."           -- Property FD
 2. "Each Order is placed by exactly one Customer."        -- Property FD (concept-valued)  
 3. "Each Customer may have placed zero or more Orders."   -- Relationship (inverse)
-4. "Each LineItem is identified by its Order and Product." -- compound identity
+4. "Each LineItem is identified by its Order and line number." -- compound identity
 5. "No Order can have a negative amount."                 -- business rule
 
 Review: Does statement 3 allow a Customer with zero Orders?

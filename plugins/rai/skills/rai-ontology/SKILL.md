@@ -40,7 +40,7 @@ description: Builds and evolves RAI ontologies — greenfield starter builds fro
 | Recurring `.where()` filter? | **Subtype** | `model.Concept("Sub", extends=[Parent])` |
 | Many-to-many with data? | **Junction concept** | Concept with compound identity (yours to establish — `pk_candidates` is single-column only) |
 
-**Layer structure:** Core (source→semantic) → Computed (derived logic) → Application (queries, reports)
+**Layer structure:** Ontology (declarations, and the rules that say what a concept means) → Definitions (source loading and derived facts, by domain concept) → Application (queries, reports)
 
 **Naming:** Singular business nouns for concepts (`Customer`), lowercase for properties (`amount`), related concept name for relationships (`customer`).
 
@@ -56,7 +56,7 @@ Document your findings and decisions at each step so others can follow the reaso
 - **Query large artifacts, never print them whole.** `schema.json`, validation output and the reference files run to tens or hundreds of KB. Print the slice a step needs — a short script over `schema.json`, `tail`/`grep` over a log, the one section of a reference (`grep -n '^#'` its headings first).
 - **Batch each step's questions into one call** — one script that answers all of a step's checks, not one call per table or column.
 - **Run SQL probes through a session from `raiconfig.yaml`** — `create_config().get_session(SnowflakeConnection)`, as in [discovery-queries.md](references/discovery-queries.md) — and put a step's probes in one `UNION ALL` query. Do not read `raiconfig.yaml` or the library source to build a connection of your own.
-- **Write each file once, then run it in the same call.** Write `<domain>.py` whole — model and validation queries together, not appended in pieces — and run it in that call (a heredoc followed by `python <domain>.py 2>&1 | tail -n 80`). Fix failures with targeted edits, not a rewrite.
+- **Write each file once, then run it in the same call.** Write `<domain>.py` and `<domain>_checks.py` whole, not appended in pieces, and run the checks in that call (heredocs followed by `python <domain>_checks.py 2>&1 | tail -n 80`). Fix failures with targeted edits, not a rewrite.
 - **Wait, don't poll.** Give long commands (the schema scan, the validation run) a timeout long enough to finish in the foreground; if one is backgrounded, wait for it in one blocking call (a loop that sleeps until its output file shows it finished), not a check per turn.
 - **Bound the deploy wait.** `rai models deploy` waits for the first refresh and can block for up to an hour on one that never starts. Pass `--wait-timeout 600`; if it expires, read the refresh state directly with `CALL <internal_schema>.REFRESH_STATUS();` (see `rai-deployment`) instead of waiting again: report `error` when it is `FAILED`, `DEPLOY_FAILED`, or `NEVER_RUN` with a `SUSPENDED` task; while it is `RUNNING`, re-read it in one blocking loop (30s or more between reads), not one call per turn.
 
@@ -142,12 +142,16 @@ Define each concept's identity from its authoritative source's `pk_candidates`. 
 **Identity when the source declares no key.** A table with no PK and no unique column — typically a fact or event table — gets its identity from the source row, never from a compound of its data columns:
 
 ```python
-Sales = model.Concept("Sales", identify_by={"row": sales_src})   # sales_src = model.Table(...)
-model.define(Sales.new(row=sales_src))        # required; without it the model builds and returns nothing
-s = Sales.lookup(row=sales_src)
+sales_src = model.Table("SHOP.PUBLIC.SALES")
+Sales = model.Concept("Sales", identify_by={"row": sales_src})
+Sales.quantity = model.Property(f"{Sales} has {Integer:quantity}")
+Sales.material = model.Property(f"{Sales} is of {Material}")
+model.define(Sales.new(row=sales_src, quantity=sales_src.QUANTITY,
+                       material=Material.lookup(id=sales_src.MATERIAL_ID)))
+s = Sales.lookup(row=sales_src)   # the row's entity, for a flag or derived fact in its own statement
 ```
 
-`Table` subclasses `Concept` and its instances are rows, so this yields exactly one entity per physical record.
+`Table` subclasses `Concept` and its instances are rows, so this yields exactly one entity per physical record. The `Sales.new(...)` definition is required, with the row's columns in the same call: without it the model builds and returns nothing.
 
 **Never synthesise identity from data columns.** A compound of dimension columns is only a key if something guarantees one row per combination, and for an event table nothing does. Two real events sharing a material, plant and period are then the same entity, and they silently merge — no error, wrong totals. The same failure follows from making the fact an n-ary Relationship instead of a Concept: a Relationship holds a *set* of tuples, so rows agreeing on every argument collapse.
 
@@ -188,13 +192,34 @@ Validate the proposed design against source data before coding:
 
 > **GATE: Do not proceed until Step 5 type validation is complete.** Take every property type from `columns[].rai_type` in `schema.json` — not from column names, CSV samples, or example ontologies. Use the [type mapping table](#data-mapping-guidance) only where `rai_type` is `null`.
 
-Follow conventions in `rai-pyrel`. Worked end-to-end builds (Sources class, FK binding, junction concepts, pairwise matrices) are in [build-examples.md](references/build-examples.md) — when generating your first build or when a binding pattern is unclear, read the one example that matches (its `## Example N` headings name the patterns), not the whole file. Put everything in a single file named after the domain (`supply_chain.py`, `fraud.py`) — easiest to iterate on. When the model grows (multiple reasoners, derived layers, shared logic), split into a package per [Layering Principles](#layering-principles).
+Follow conventions in `rai-pyrel`. Worked end-to-end builds (FK binding, junction concepts, pairwise matrices) are in [build-examples.md](references/build-examples.md) — when generating your first build or when a binding pattern is unclear, read the one example that matches (its `## Example N` headings name the patterns), not the whole file. Put the model in a single file named after the domain (`supply_chain.py`, `fraud.py`) — easiest to iterate on — and its validation queries in `<domain>_checks.py` (Step 7). Build `model`, the concepts and the definitions at module scope, not inside a `def create_model()` wrapper or under `if __name__ == "__main__":`. When the model grows (multiple reasoners, derived layers, shared logic), split into a package per [Layering Principles](#layering-principles).
 
-> **If you split into a package:** never name the directory `model/` when your `Model` variable is also called `model` — Python resolves `import model.xxx` to the directory, shadowing the variable. Use a domain-specific name (`sc_model/`, `fraud_model/`).
+**The ontology comes first.** Write the model so that a domain expert can read its ontology on its own, without the loading code in the way. Declare every concept, property and relationship right after `model = Model(...)`, each on one line even when it runs long, and the definitions that load them after that. A rule that says what a concept means goes with its declaration, as for a subtype or flag defined by a condition; a concept whose name and reading say what it is needs none there.
+
+```python
+model = Model("shop")
+
+Channel = model.Concept("Channel", identify_by={"code": String})
+Order = model.Concept("Order", identify_by={"id": Integer})
+Order.total = model.Property(f"{Order} has {Float:total}")
+Order.channel = model.Property(f"{Order} is sold through {Channel:channel}")
+
+LargeOrder = model.Concept("LargeOrder", extends=[Order])
+model.define(LargeOrder(Order)).where(Order.total >= 1000)
+
+orders = model.Table("SHOP.PUBLIC.ORDERS")
+model.define(Order.new(
+    id=orders.ORDER_ID,
+    total=orders.TOTAL,
+    channel=Channel.new(code=orders.CHANNEL_CODE),
+))
+```
+
+A source table that a concept is identified by (`identify_by={"row": SourceTable}`) comes just before that concept; declare every other table next to the definitions that read it.
 
 ### Step 7 — Validate with queries
 
-Add validation queries to the bottom of `<domain>.py` — in the same write as the model (Step 6) — and fix any import errors, query errors or empty results before considering the ontology complete. Have them print one compact line per check (`<check>  expected  actual  OK|FAIL`), not whole DataFrames, so a single run's output shows every failure. For query syntax, see `rai-pyrel`. Import aggregates with `from relationalai.semantics.std import aggregates`.
+Write the validation queries in `<domain>_checks.py`, which imports what it checks from the model (`from shop import model, Order, Channel`), in the same write as the model (Step 6), and run that file. Fix any import errors, query errors or unexpected empty results before considering the ontology complete. Have them print one compact line per check (`<check>  expected  actual  OK|FAIL`), not whole DataFrames, so a single run's output shows every failure. For query syntax, see `rai-pyrel`. Import aggregates with `from relationalai.semantics.std import aggregates`.
 
 **7a — Spot-check property types** for each `BOOLEAN`, `DATE`, and `NUMBER` `data_type` in `schema.json` — the three most common sources of silent `TyperError`.
 
@@ -202,7 +227,9 @@ Add validation queries to the bottom of `<domain>.py` — in the same write as t
 
 ```python
 df = model.select(aggregates.count(MyConcept).alias("count")).to_df()
-# Expect: count matches the source table's `row_count` in schema.json. Zero means binding failed.
+# Expect: the source table's `row_count` in schema.json for one instance per row, or the number of
+# distinct values for a concept made from a column (Channel above). An empty count is a failure
+# only when the expected count is positive.
 ```
 
 Run it for **every** concept, not a sample. An *error* here — not just a zero — means the model is not done, and the cause is often not the concept the error names: a single rule the SQL reasoner rejects makes every concept in the model unqueryable. The most common cause is a fact defined through its own negation (see [Common Pitfalls](#common-pitfalls)). The model still imports cleanly, so this step is the first place it shows.
@@ -290,12 +317,12 @@ When source data includes pre-computed columns (`total_revenue`, `customer_score
 LineItem.total_price = model.Property(f"{LineItem} has {Float:total_price}")
 model.define(LineItem.total_price((LineItem.unit_price * LineItem.quantity * (1 - LineItem.discount)) * (1 + LineItem.tax_rate)))
 Order.revenue = model.Property(f"{Order} has {Float:revenue}")
-model.define(Order.revenue(sum(LineItem.total_price).per(Order)))
+model.define(Order.revenue(sum(LineItem.total_price).per(Order).where(LineItem.order(Order))))
 
 # OK: import when base facts unavailable or computation is opaque
 Customer.credit_score = model.Property(f"{Customer} has {Float:credit_score}")
-model.define(Customer.credit_score(TABLE__CUSTOMERS.credit_score)).where(
-    Customer.id == TABLE__CUSTOMERS.cust_id)
+customers = model.Table("SHOP.PUBLIC.CUSTOMERS")
+model.define(Customer.new(id=customers.CUST_ID, credit_score=customers.CREDIT_SCORE))
 ```
 
 **Judgment call:** not every derivable value needs a canonical definition. Ask whether the calculation is a domain rule that should mean the same thing everywhere — if so, define it; a merely convenient aggregation may not need to live in the model. Authoring classification/tier/flag rules in natural-language terms is `rai-pyrel`.
@@ -309,7 +336,7 @@ Entity counts of zero at introspection time are normal — concepts loaded from 
 `schema.json`'s `pk_candidates` covers single-column identity only, so a multi-key entity will show **no** usable candidate — an empty or coincidental list is the signal to look for compound identity, not a sign the table lacks identity. Before committing to one, check `pk_candidates` once more for a surrogate ID that makes the compound key unnecessary.
 
 ```python
-LineItem = model.Concept("LineItem", identify_by={"order": Order, "product": Product})
+LineItem = model.Concept("LineItem", identify_by={"order": Order, "line_number": Integer})
 ```
 
 **Decision rule:** compound identity for natural multi-key domain entities (LineItem, Enrollment); cross-product `model.define(X.new(...))` for derived entities that combine concepts.
@@ -345,11 +372,11 @@ Set `implicit_properties: false` in `raiconfig.yaml` under the model's config to
 ```python
 Order.amount = model.Property(f"{Order} has {Float:amount}")
 Order.placed_by = model.Property(f"{Order} placed by {Customer:customer}")   # functional FK
-Order.is_rush = model.Property(f"{Order} is rush order")                     # unary flag
 Food.contains = model.Property(f"{Food} contains {Nutrient} in {Float:qty}") # ternary with FD
 
 Customer.placed_order = model.Relationship(f"{Customer} placed order {Order}")  # one-to-many inverse
-Task.depends_on = model.Relationship(f"{Task} depends on {Task}")                # many-to-many self-ref
+Task.depends_on = model.Relationship(f"{Task:dependent} depends on {Task:prerequisite}")  # many-to-many self-ref
+Order.is_rush = model.Relationship(f"{Order} is rush order")                     # unary flag
 ```
 
 **Why Property when appropriate:** the FD catches data-quality issues at define time instead of silently producing wrong aggregations, and it carries real performance benefits. Most associations in a data model are functional, so Property is the default once multiplicity is established. The primary failure mode is mismatched cardinality — `FDError: Found non-unique values` is the constraint doing its job. When multiplicity is genuinely uncertain, Relationship tolerates anything, but defaulting to it to avoid establishing multiplicity is discouraged.
@@ -361,7 +388,7 @@ Task.depends_on = model.Relationship(f"{Task} depends on {Task}")               
 When data naturally lives on the association itself — a grade on a student-course enrollment, a cost on a route — model it as an N-ary Property where the participating entities are keys and the data is the value:
 
 ```python
-Route.cost = model.Property(f"{Supplier} to {Warehouse} costs {Float:cost}")
+Supplier.route_cost = model.Property(f"{Supplier} to {Warehouse} costs {Float:cost}")
 ```
 
 The FD rule applies: all fields except the last are keys. If the association carries *multiple* data attributes, use a junction concept instead.
@@ -371,9 +398,7 @@ The FD rule applies: all fields except the last are keys. If the association car
 When a many-to-many association carries data, create a junction concept (a bare Relationship suffices when it carries none):
 
 ```python
-Enrollment = model.Concept("Enrollment")
-Enrollment.student = model.Property(f"{Enrollment} has student {Student:student}")
-Enrollment.course = model.Property(f"{Enrollment} has course {Course:course}")
+Enrollment = model.Concept("Enrollment", identify_by={"student": Student, "course": Course})
 Enrollment.grade = model.Property(f"{Enrollment} has {Float:grade}")
 ```
 
@@ -406,12 +431,12 @@ Enrollment.grade = model.Property(f"{Enrollment} has {Float:grade}")
 | TIMESTAMP_NTZ / _LTZ / _TZ | `DateTime` | `Date` against a TIMESTAMP column raises `TyperError` |
 | BOOLEAN | `Boolean` property or unary `Relationship` | Prefer the unary Relationship when the flag reads naturally ("Order is urgent") |
 
-**Load data** with `model.define(C.new(id=TABLE.key))`; **bind properties and relationships** with `model.define(...).where(...)`. Full data-loading API (CSV, Snowflake, `lookup`, required vs optional columns, boolean flags): `rai-pyrel` [data-loading.md](../rai-pyrel/references/data-loading.md). Minimal worked example: [examples/value_type_fk_resolution.py](examples/value_type_fk_resolution.py).
+**Load data** with one `.new()` per concept and source table, passing the identity keywords and the row's scalar and functional foreign-key columns, nullable ones included: `model.define(C.new(id=TABLE.key, name=TABLE.name, region=Region.lookup(id=TABLE.region_id)))`. This relies on `identify_by`: without it every keyword is part of the identity, and a NULL in any of them drops the row. Create a referenced entity inline (`segment=Segment.new(...)`) when the row establishes it: a channel, country or postal code exists because a row names it, and several tables can create the same one. Use `lookup()` to link only to entities established elsewhere in the model, as a contract links to a customer that the customers table created; an ID found nowhere else then creates no entity. Columns from another table, Boolean flags and derived facts get statements of their own. Full data-loading API (CSV, Snowflake, `lookup`, required vs optional columns, boolean flags): `rai-pyrel` [data-loading.md](../rai-pyrel/references/data-loading.md). Minimal worked example: [examples/value_type_fk_resolution.py](examples/value_type_fk_resolution.py).
 
 ### Authoritative vs. joinable sources
 
 - **Authoritative source**: the table where the concept's identity is defined (where the PK lives) — use for `model.define(C.new(id=TABLE.key))`.
-- **Joinable source**: a table that references the concept via FK — use for relationship binding with `model.define(...).where(...)`.
+- **Joinable source**: a table that references the concept via FK — link its rows to the concept with `C.lookup(id=TABLE.fk)` in the `.new()` that loads that table.
 
 **Enrichment source selection:** find the authoritative table for the target concept; use the needed column there directly; if the column lives elsewhere, verify a reliable FK join path to the target; if none exists, flag it — the enrichment may need an intermediate relationship first. Mapping from the wrong table produces incorrect or missing data.
 
@@ -420,10 +445,10 @@ Enrollment.grade = model.Property(f"{Enrollment} has {Float:grade}")
 | Mismatch | Strategy |
 |----------|----------|
 | One table represents multiple concepts | Load the same table into multiple concepts with different `.where()` filters |
-| One concept needs data from multiple tables | Load each table, bind with `model.define(...).where(...)` |
+| One concept needs data from multiple tables | Create it with `.new()` from its authoritative table. Link another concept's rows to it with `C.lookup(id=TABLE.c_id)` in that concept's `.new()`; set an attribute from another table in a statement of its own: `model.define(C.lookup(id=TABLE.c_id).attr(TABLE.col))` ([sources](#authoritative-vs-joinable-sources)) |
 | Column has no business meaning | Omit it — not every column needs a property |
 | Cryptic column naming | Map to descriptive property names during loading |
-| Column holds another concept's key, no declared FK | `model.define(A.rel(B)).where(A.ref_field == B.key_field)` |
+| Column holds another concept's key, no declared FK | Once its values match B's keys, link in the `.new()` that loads A: `A.new(id=TABLE.id, b=B.lookup(key=TABLE.b_key))` |
 | Two concepts share a categorical value, no FK and no lookup table | Enumeration concept keyed by the value, linked from both — not a direct A→B link, which asserts a relationship the data does not have ([Categorical values](#categorical-values-enumeration-concept-or-string)) |
 
 ### Subconcept creation from filtered data
@@ -431,30 +456,61 @@ Enrollment.grade = model.Property(f"{Enrollment} has {Float:grade}")
 When one table contains multiple entity types differentiated by a TYPE column (suppliers, customers, warehouses in one BUSINESS table), create subconcepts filtered at entity creation:
 
 ```python
-define(_Supplier.new(id=TABLE__BUSINESS.id)).where(TABLE__BUSINESS.type == "SUPPLIER")
-define(_Supplier.name(TABLE__BUSINESS.name)).where(_Supplier.id == TABLE__BUSINESS.id)
+model.define(_Supplier.new(id=TABLE__BUSINESS.id, name=TABLE__BUSINESS.name)).where(TABLE__BUSINESS.type == "SUPPLIER")
 ```
 
 ---
 
 ## Layering Principles
 
-A single file is fine for starter ontologies. Split into a package when multiple reasoners share the base model, derived logic is reused across 2+ applications, or the file exceeds ~300 lines with distinct loading vs. business-logic sections. One-way dependencies: **core → computed → apps**.
+A single file is fine for starter ontologies. Split into a package when multiple reasoners share the base model, derived logic is reused across 2+ applications, or the file exceeds ~300 lines. Organize the definitions around domain concepts, not source tables: one module per core concept or group of related concepts, reading as many tables as that concept needs. One-way dependencies: **ontology → definitions → apps**.
 
 | Layer | Purpose | Contains | Avoids |
 |-------|---------|----------|--------|
-| **Core** (`<name>/core.py`) | Physical-to-semantic translation | Concept declarations, source-bound properties, structural FKs | Aggregations, business rules |
-| **Computed** (`<name>/computed.py`) | Reusable business logic | Derived properties, segmentations, subtypes | App-specific filters, one-offs |
+| **Ontology** (`<name>/ontology.py`) | The vocabulary, readable on its own | `model`, concept, property and relationship declarations, the rules that say what a concept means (subtypes, flags), and the source tables a concept is identified by | Loading from source tables |
+| **Definitions** (`<name>/definitions/`, a module per domain concept) | Source data and derived facts | The concept's source tables, the `define()` calls that load them, and facts computed from them: aggregates, reasoner results | Rules that say what a concept means |
 | **Application** (`apps/`) | Feature delivery | Queries, reports, optimization | Redefining concepts or rules |
 
-If you write the same `.where()` filter 3+ times, promote it to a derived concept in the computed layer:
+If you write the same `.where()` filter 3+ times, promote it to a derived concept, declared with its rule in the ontology:
 
 ```python
+# ontology.py
 ActiveOrder = model.Concept("ActiveOrder", extends=[Order])
 model.define(ActiveOrder(Order)).where(Order.status != "cancelled", Order.ship_date > today)
 ```
 
-> The package directory name and the `Model(...)` variable name must differ (`sc_model/`, not `model/`) — Python resolves `import model.core` to the directory, shadowing the variable.
+A fact that takes real work to compute goes in the definitions module of its concept. Here the ontology says what a hub is, and `definitions/site.py` computes each site's degree in the route network with the graph reasoner:
+
+```python
+# ontology.py
+Site = model.Concept("Site", identify_by={"id": String})
+Route = model.Concept("Route", identify_by={"origin": Site, "destination": Site})
+Site.degree = model.Property(f"{Site} has degree {Integer:degree} in the route network")
+
+HubSite = model.Concept("HubSite", extends=[Site])
+model.define(HubSite(Site)).where(Site.degree >= 10)
+
+# definitions/site.py
+from relationalai.semantics import Integer
+from relationalai.semantics.reasoners.graph import Graph
+from ..ontology import model, Route, Site
+
+routes = model.Table("SHOP.PUBLIC.ROUTES")
+model.define(Route.new(origin=Site.new(id=routes.ORIGIN), destination=Site.new(id=routes.DESTINATION)))
+
+network = Graph(model, directed=False, weighted=False, node_concept=Site, edge_concept=Route,
+                edge_src_relationship=Route.origin, edge_dst_relationship=Route.destination, name="site_network")
+model.where(network.degree()(Site, Integer)).define(Site.degree(Integer))
+```
+
+Modules under `definitions/` import the model, the concepts and any source location they share (`DATABASE`, `SCHEMA`) from `ontology`. The package's `__init__.py` re-exports the ontology's top-level names, then imports every `definitions` module so that importing the package registers the full model, with all its definitions:
+
+```python
+from .ontology import model, Order, Channel, ActiveOrder, Site, Route, HubSite
+from .definitions import order, site
+```
+
+Name the package after the domain (`shop/`), not `model/`: in a file that binds `model` to the Model, a later `import model.definitions.order` rebinds the name to the package.
 
 ---
 
@@ -474,7 +530,7 @@ Each gap must reference a specific `source_table` and `source_column` — withou
 
 **Base model vs. formulation layer:** a proposed "enrichment" with no source table belongs to the formulation layer, not the base model — decision variables, cross-product concepts, computed expressions, and business parameters are formulation constructs, NOT model gaps. (This is about data provenance for classification, not code placement.)
 
-**Same-type multiarity detection:** a multiarity property referencing the same type (`{Stock} and {stock2:Stock} have {covar:float}`) IS the same-type relationship — do not also suggest a relationship gap; only suggest relationship gaps between different concepts.
+**Same-type multiarity detection:** a multiarity property referencing the same type (`{Stock} and {Stock:stock2} have {Float:covar}`) IS the same-type relationship — do not also suggest a relationship gap; only suggest relationship gaps between different concepts.
 
 ---
 
@@ -514,6 +570,8 @@ After the ontology validates and queries correctly: surface what problems it can
 | A run takes 60+ turns and millions of context tokens | `schema.json` or a reference printed whole; the model written in appended pieces, then run and read back in separate calls; a background job checked once per turn | Query slices; write each file once and run it in the same call; wait in one blocking call — see Keep the run lean |
 | `FDError: Found non-unique values` | `Property` used for a many-to-many association | Establish multiplicity — `Relationship` if truly M:N, or fix data quality |
 | Modeling every column | No scoping step | Only model columns relevant to scoped questions |
+| `[Query during deploy] Cannot execute a PyRel query while running 'rai models deploy'` | A validation query runs when the model file is imported | Move it to `<domain>_checks.py` |
+| `No models found` from `rai models deploy`, or `from <domain> import model` fails | The model is built inside a function the file never calls, or under `if __name__ == "__main__":` | Build `model` at module scope |
 | `model.data()` for large datasets | Treating DataFrames as production-ready | Prototyping only (≤ hundreds of rows); use `model.Table()` |
 | Wrong Snowflake table path | Wrong database/schema/table | Verify with `SHOW TABLES IN SCHEMA <db>.<schema>` |
 | "Object does not exist" on valid table | Role lacks access | Check `SELECT CURRENT_ROLE()` and `SHOW GRANTS ON <object>` |
@@ -540,13 +598,13 @@ After the ontology validates and queries correctly: surface what problems it can
 |---|---|---|
 | Value-type + FK resolution | Value-type concepts, FK resolution with lookup, boolean flags as unary Relationships, computed aggregations | [examples/value_type_fk_resolution.py](examples/value_type_fk_resolution.py) |
 | Hierarchy + compound key | Geographic hierarchy chain, compound identity for junction concepts, derived metrics | [examples/geographic_hierarchy_compound_key.py](examples/geographic_hierarchy_compound_key.py) |
-| Multi-level hierarchy | Location + time hierarchies, mutually exclusive classification rules | [examples/multi_level_hierarchy_segmentation.py](examples/multi_level_hierarchy_segmentation.py) |
-| Derived concept + bridge | Enumeration concepts from column values (no lookup table), bridge entity, `.alias()` inverse | [examples/derived_concept_bridge_entity.py](examples/derived_concept_bridge_entity.py) |
+| Multi-level hierarchy | Location and product hierarchies, mutually exclusive spend segments | [examples/multi_level_hierarchy_segmentation.py](examples/multi_level_hierarchy_segmentation.py) |
+| Derived concept + bridge | Enumeration concepts created inline from column values (no lookup table), a segment identified by its curve and number, bridge entity keyed by the pair it joins, `.alt()` inverse | [examples/derived_concept_bridge_entity.py](examples/derived_concept_bridge_entity.py) |
 | Self-referential hierarchy | Self-referential Entity→Entity, identity limited to natural key | [examples/self_referential_bom.py](examples/self_referential_bom.py) |
-| Cross-product decision concept | Enumeration concept from a code + description pair shared by two sources, constrained cartesian via `.where()`, `.ref()` derived properties, generated Period concept | [examples/cross_product_decision_concept.py](examples/cross_product_decision_concept.py) |
-| Large-scale bidirectional | 14 tables / 12+ concepts, unary flags, bidirectional inverses, walrus binding | [examples/large_scale_bidirectional.py](examples/large_scale_bidirectional.py) |
-| Multi-schema cross-system | 4 source schemas, cross-system entity linking | [examples/multi_schema_cross_system.py](examples/multi_schema_cross_system.py) |
-| Pairwise property + ref | Pairwise property, `.ref()` same-type binding, junction concept, enumeration concept shared by two concepts | [examples/pairwise_property_ref.py](examples/pairwise_property_ref.py) |
+| Cross-product decision concept | Enumeration concepts created inline from the rows that name them (machine types, locations shared by machines and technicians), constrained cartesian via `.where()`, derived properties read through the decision concept's links, generated Period concept | [examples/cross_product_decision_concept.py](examples/cross_product_decision_concept.py) |
+| Large-scale bidirectional | Seven source tables, unary flags, `.alt()` bidirectional inverses, role-named source and target customers | [examples/large_scale_bidirectional.py](examples/large_scale_bidirectional.py) |
+| Multi-schema cross-system | Two source schemas, users linked across systems by a rule on their emails, a work item's project with an `.alt()` inverse | [examples/multi_schema_cross_system.py](examples/multi_schema_cross_system.py) |
+| Pairwise property | Pairwise property loaded with two lookups, junction concept, enumeration concept shared by two concepts | [examples/pairwise_property_ref.py](examples/pairwise_property_ref.py) |
 | Auxiliary schema enrichment | Auxiliary schema loading, composite-key enrichment, cross-schema lookup | [examples/auxiliary_schema_enrichment.py](examples/auxiliary_schema_enrichment.py) |
 
 ---

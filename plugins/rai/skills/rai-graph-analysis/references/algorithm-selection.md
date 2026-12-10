@@ -319,8 +319,8 @@ connected = graph.is_connected()
 
 ```python
 # BAD — a separate Graph + WCC per edge = N WCC calls (per-scenario cost above) → times out at ~14 edges
-for excluded in candidate_edge_ids:
-    g = Graph(model, directed=False, node_concept=NodeConcept)  # graph minus `excluded`, then one WCC each
+for i, excluded in enumerate(candidate_edge_ids):
+    g = Graph(model, directed=False, weighted=False, node_concept=NodeConcept, name=f"scenario_{i}")  # graph minus `excluded`, then one WCC each
 
 # GOOD — one layered graph, one WCC
 from relationalai.semantics import String
@@ -343,7 +343,7 @@ def find_bridges(model, EdgeConcept, NodeConcept, src_attr, dst_attr):
         Layer.new(node=getattr(O, src_attr).id, layer=L.id),
         Layer.new(node=getattr(O, dst_attr).id, layer=L.id),
     )
-    g = Graph(model, directed=False, weighted=False, node_concept=Layer)
+    g = Graph(model, directed=False, weighted=False, node_concept=Layer, name="bridge_layers")
     L, O = EdgeConcept.ref(), EdgeConcept.ref()
     sn, dn = Layer.ref(), Layer.ref()
     model.where(                                   # layer L = every edge O except L
@@ -439,7 +439,7 @@ upstream = graph.reachable(to=Site.is_critical)
 
 ```python
 # Multi-concept graph: nodes drawn from ConceptA and ConceptB
-graph = Graph(model, directed=True, weighted=False)
+graph = Graph(model, directed=True, weighted=False, name="multi_concept")
 # ... define edges connecting nodes from both concepts ...
 
 # WRONG — ConceptA.is_target won't match graph.Node

@@ -130,22 +130,11 @@ Enrollment.enrollment_date = model.Property(f"{Enrollment} has {Date:enrollment_
 When you need `extended_concept`, follow this pattern:
 
 ```python
-# 1. Define the decision concept with relationships to existing concepts
-FulfillmentAssignment = model.Concept("FulfillmentAssignment")
-FulfillmentAssignment.demand = model.Relationship(
-    f"{FulfillmentAssignment} fulfills {CustomerDemand:demand}"
-)
-FulfillmentAssignment.site = model.Relationship(
-    f"{FulfillmentAssignment} from {Site:site}"
-)
-FulfillmentAssignment.assigned = model.Property(
-    f"{FulfillmentAssignment} active {Float:assigned}"
-)
+FulfillmentAssignment = model.Concept("FulfillmentAssignment", identify_by={"demand": CustomerDemand, "site": Site})
+FulfillmentAssignment.assigned = model.Property(f"{FulfillmentAssignment} active {Float:assigned}")
 
-# 2. Create entities by cross-product
 model.define(FulfillmentAssignment.new(demand=CustomerDemand, site=Site))
 
-# 3. Register the decision property
 problem.solve_for(
     FulfillmentAssignment.assigned, type="bin",
     name=["assign", FulfillmentAssignment.demand.id, FulfillmentAssignment.site.id]
@@ -155,8 +144,8 @@ problem.solve_for(
 **Complete cross-product examples:** See `../../rai-prescriptive-problem/examples/binary_coverage_scoped.py` and `../../rai-prescriptive-problem/examples/fixed_charge_facility.py`.
 
 **Critical rules for cross-product concepts:**
-- Use `Relationship` (not `Property` with `_id` suffix) to connect to existing concepts
-- Relationship targets must be concepts that actually exist in the base model
+- Identify the decision concept by the existing concepts it pairs (`identify_by={"demand": CustomerDemand, "site": Site}`), not by `_id` properties
+- Those concepts must actually exist in the base model
 - Denormalize objective-relevant properties (cost, weight, priority) onto the decision concept because property chaining does not work in solver expressions
 - All referenced concepts must have loaded data
 
@@ -178,17 +167,21 @@ A relationship enrichment is incomplete without data binding. After declaring:
 Order.customer = model.Property(f"{Order} assigned to {Customer:customer}")
 ```
 
-You MUST also add a `define()` rule to populate it:
+Add the foreign key to the `.new()` that creates the order from its table:
 
 ```python
-source = model.Table("DB.SCHEMA.ORDERS")
-model.define(
-    Order.lookup(id=source.ORDER_ID)
-    .customer(Customer.lookup(id=source.CUSTOMER_ID))
-)
+orders = model.Table("DB.SCHEMA.ORDERS")
+model.define(Order.new(id=orders.ORDER_ID, customer=Customer.lookup(id=orders.CUSTOMER_ID)))
 ```
 
-Without the `define()`, the relationship exists in the schema but has zero data — any `.where()` join using it will silently return zero matches.
+Give the link a statement of its own only when it comes from a different source than the one that creates the order:
+
+```python
+assignments = model.Table("DB.SCHEMA.ORDER_ASSIGNMENTS")
+model.define(Order.lookup(id=assignments.ORDER_ID).customer(Customer.lookup(id=assignments.CUSTOMER_ID)))
+```
+
+Without a binding, the relationship exists in the schema but has zero data — any `.where()` join using it will silently return zero matches.
 
 ### Multi-hop relationship enrichment
 
@@ -196,14 +189,9 @@ Multi-hop traversals (e.g., `Demand.customer.site`) work in queries and `.where(
 
 **When needed:** An expression references `FromConcept.link.property` where `link` is a relationship to an intermediate concept.
 
-**Choose the pattern based on the target type:**
+**Declare by multiplicity, not by target type** (`SKILL.md` § Property vs. Relationship): a `Property` when every link on the path is functional, so each source entity reaches at most one value; a `Relationship` when any link is multi-valued. The binding is the same either way.
 
-| Target type | Pattern | API |
-|-------------|---------|-----|
-| Scalar (Float, Integer, String, Date) | Property + `.ref()` | `model.Property()` + `model.define()` |
-| Entity (another Concept) | Relationship + `.set()` | `model.Relationship()` + `model.define()` |
-
-#### Scalar target — Property + .ref()
+#### Scalar target
 
 Use when the final property resolves to a scalar value (number, string, date).
 
@@ -211,20 +199,13 @@ Use when the final property resolves to a scalar value (number, string, date).
 # Need: MachinePeriod.machine.failure_probability (Float)
 # Create: MachinePeriod.machine_failure_probability
 
-MachinePeriod.machine_failure_probability = model.Property(
-    f"{MachinePeriod} has {Float:machine_failure_probability}"
-)
-MPRef = MachinePeriod.ref()
-MRef = Machine.ref()
-model.define(
-    MPRef.machine_failure_probability(MRef.failure_probability)
-).where(MPRef.machine(MRef))
+MachinePeriod.machine_failure_probability = model.Property(f"{MachinePeriod} has {Float:machine_failure_probability}")
+model.define(MachinePeriod.machine_failure_probability(Machine.failure_probability)).where(MachinePeriod.machine(Machine))
 ```
 
 **Rules:**
 - `model.Property()` requires an f-string (`f"..."`). Without the `f` prefix, `{Concept}` and `{Type:name}` are literal text, causing `[Unknown Concept]` errors at runtime.
 - Use the correct type annotation (Float, Integer, String) matching the target property's declared type.
-- Use `.ref()` aliases for BOTH the source and intermediate concepts in the `define().where()` statement.
 
 #### Aggregated scalar from a source row — Property + .lookup()
 
@@ -236,7 +217,7 @@ model.where(p := Period.lookup(region=src.REGION, month=src.MONTH)).define(
     p.amount_sum(aggs.sum(src.AMOUNT).per(p)))
 ```
 
-#### Entity target — Relationship + .set()
+#### Entity target
 
 Use when the final property resolves to another concept entity.
 
@@ -244,17 +225,13 @@ Use when the final property resolves to another concept entity.
 # Need: Demand.customer.site (Site entity)
 # Create: Demand.customer_site
 
-Demand.customer_site = model.Relationship(
-    f"{Demand} located at {Site:customer_site}"
-)
-model.define(
-    Demand.customer_site.set(Demand.customer.site)
-).where(Demand)
+Demand.customer_site = model.Property(f"{Demand} located at {Site:customer_site}")
+model.define(Demand.customer_site(Demand.customer.site))
 ```
 
 **Rules:**
-- Use `model.Relationship()` referencing the target Concept type.
-- Use `.set()` to compose the traversal chain.
+- Reference the target Concept type in the declaration; `Property` here, since each demand has one customer and each customer one site.
+- Bind the traversal chain directly: `model.define(Demand.customer_site(Demand.customer.site))`.
 
 #### Table-based join (when concepts lack direct relationships)
 
@@ -263,7 +240,7 @@ Use when the source and intermediate concepts don't have a direct relationship b
 ```python
 # Need: Demand.customer_site (but only table FKs connect them)
 
-Demand.customer_site = model.Relationship(f'{Demand} has {Site:customer_site}')
+Demand.customer_site = model.Property(f'{Demand} has {Site:customer_site}')
 model.define(Demand.customer_site(Site)).where(
     Demand.id == TABLE__DEMAND.id,
     TABLE__DEMAND.customer_id == TABLE__CUSTOMER.id,

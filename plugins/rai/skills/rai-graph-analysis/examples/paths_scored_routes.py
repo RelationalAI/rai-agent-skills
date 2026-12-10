@@ -1,12 +1,12 @@
 # Pattern: score/rank routes by a per-node value aggregated ALONG the path, and
-# filter routes by per-node / endpoint predicates -- the core paths-only
+# filter routes by per-node / endpoint predicates. These are the path-only
 # operations (reachable/distance discard the sequence). All done IN PyRel:
 #   - binary edge derived from an intermediary concept (default form)
 #   - typed endpoints (Source -> Sink)
 #   - aggregates.sum(Node(p.nodes).weight).per(p) sums a per-node value per route
-#   - per-node filter via p.nodes(idx); native nested-segment filter via .where()
+#   - per-node filter via p.nodes(idx); nested-segment filter via an attached .where()
 # The per-node value is a stand-in for an upstream reasoner output (e.g. a
-# centrality score). paths is PREVIEW / pre-GA.
+# centrality score). Paths is PREVIEW.
 
 from relationalai.semantics import Float, Integer, Model, String
 from relationalai.semantics.std import aggregates as aggs
@@ -61,7 +61,7 @@ model.where(lk.source(a), lk.target(b)).define(a.flows_to(b))
 
 # --- Rank Source -> Sink routes by total node-weight ALONG the route, IN PYREL.
 #     aggregates.sum(Node(p.nodes).weight).per(p) sums the per-node value over
-#     each path's node sequence -- the core paths-only operation. ---
+#     each path's node sequence. This is the core path-only operation. ---
 src, dst = Source.ref(), Sink.ref()
 p = model.path(src, Node.flows_to.repeat(1, 5), dst).all().paths()
 totals = model.where(
@@ -95,10 +95,10 @@ through_flagged = model.where(
 print(f"\n{through_flagged['path'].nunique()} route(s) pass through a flagged node "
       "(per-node filter via q.nodes(idx)).")
 
-# --- Native universal filter: routes through ONLY un-flagged nodes. Nest the
-#     repeated segment and filter it -- the nested path(...).where(...).repeat(...)
-#     constrains every interior node, while the endpoints are filtered in the
-#     outer where. No pandas needed. ---
+# --- Universal filter: routes through ONLY un-flagged nodes. Nest the repeated
+#     segment and filter it: the nested path(...).where(...).repeat(...) constrains
+#     every interior node, and the endpoints are filtered in the outer attached
+#     .where(). Both filters prune during the search. No pandas needed. ---
 clean = model.where(
     u := model.path(
         src,
@@ -114,6 +114,6 @@ clean["step"] = clean["step"].astype(int)
 clean_routes = (clean.sort_values(["path", "step"]).groupby("path")["node"]
                 .apply(lambda s: " -> ".join(s)))
 print(f"\n{len(clean_routes)} route(s) through only un-flagged nodes "
-      "(native nested-segment filter):")
+      "(nested-segment filter):")
 for route in clean_routes:
     print(f"  {route}")

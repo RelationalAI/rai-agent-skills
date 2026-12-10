@@ -57,7 +57,7 @@ model.define(
 # Users are connected if they share any identity attribute:
 # same address, same phone, or same email.
 
-graph = Graph(model, directed=False, weighted=False, node_concept=User, aggregator="sum")
+graph = Graph(model, directed=False, weighted=False, node_concept=User, aggregator="sum", name="identity")
 
 u1, u2 = User.ref(), User.ref()
 

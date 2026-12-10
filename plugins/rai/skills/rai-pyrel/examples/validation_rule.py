@@ -28,21 +28,8 @@ order_source = model.data([
     {"ID": 103, "CUSTOMER_ID": 2, "AMOUNT": 8000.0},
     {"ID": 104, "CUSTOMER_ID": 3, "AMOUNT": 2500.0},   # exceeds Carol's 2000 limit
 ])
-model.define(
-    c := Customer.new(id=customer_source.ID),
-    c.name(customer_source.NAME),
-    c.credit_limit(customer_source.CREDIT_LIMIT),
-)
-model.define(
-    o := Order.new(id=order_source.ID),
-    o.amount(order_source.AMOUNT),
-)
-o = Order.ref()
-c2 = Customer.ref()
-model.define(o.customer(c2)).where(
-    o.lookup(id=order_source.ID),
-    c2.lookup(id=order_source.CUSTOMER_ID),
-)
+model.define(Customer.new(id=customer_source.ID, name=customer_source.NAME, credit_limit=customer_source.CREDIT_LIMIT))
+model.define(Order.new(id=order_source.ID, amount=order_source.AMOUNT, customer=Customer.lookup(id=order_source.CUSTOMER_ID)))
 
 # --- Validation Rule ---
 # NL: "Flag orders that exceed their customer's credit limit"

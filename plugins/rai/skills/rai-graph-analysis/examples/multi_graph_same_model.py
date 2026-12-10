@@ -39,7 +39,7 @@ model.define(Link.new(
 ))
 
 # --- Graph 1: weighted (for eigenvector centrality) ---
-w_graph = Graph(model, directed=False, weighted=True, node_concept=Node, aggregator="sum")
+w_graph = Graph(model, directed=False, weighted=True, node_concept=Node, aggregator="sum", name="weighted_net")
 lnk1 = Link.ref()
 n1, n2 = Node.ref(), Node.ref()
 model.where(lnk1.source(n1), lnk1.target(n2)).define(
@@ -48,7 +48,7 @@ model.where(lnk1.source(n1), lnk1.target(n2)).define(
 w_graph.Node.eigenvector = w_graph.eigenvector_centrality()
 
 # --- Graph 2: unweighted (for betweenness centrality — incompatible with weighted) ---
-uw_graph = Graph(model, directed=False, weighted=False, node_concept=Node, aggregator="sum")
+uw_graph = Graph(model, directed=False, weighted=False, node_concept=Node, aggregator="sum", name="unweighted_net")
 lnk2 = Link.ref()
 m1, m2 = Node.ref(), Node.ref()
 model.where(lnk2.source(m1), lnk2.target(m2)).define(

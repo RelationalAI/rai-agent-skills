@@ -1,10 +1,10 @@
 # Starter Ontology Examples
 
-These examples illustrate **build patterns** for starter ontologies — data loading, Sources class setup, FK binding, and file organization. Concept names and schemas are illustrative, not customer data. For advanced design patterns (enrichment, categorization, composition, time hierarchies), see this skill's [examples/](../examples/) directory (Examples table in [SKILL.md](../SKILL.md)).
+Each example starts with the domain vocabulary and groups the data-loading rules by concept. The examples cover foreign keys, compound identities, derived facts and portable source paths. See [Step 6 of the skill](../SKILL.md) for file organization and the [worked models](../examples/) for more patterns.
 
 ## Example 1: Snowflake tables with FK chains + junction concept
 
-Binding a multi-table Snowflake schema into concepts with FK-linked associations and a compound-identity junction concept. Uses `Sources` class for table organization, `Property` for scalars and functional FKs (e.g., each Order has one Customer), `Relationship` for multi-valued links and junction patterns, and `lookup()` for FK resolution. Illustrated with TPC-H sample data (8 tables, including a PartSupply junction).
+In this TPC-H model, orders belong to customers, customers to nations and nations to regions. A part and a supplier together identify a supply record with its own cost and available quantity.
 
 **Source:** `SNOWFLAKE_SAMPLE_DATA.TPCH_SF1` (available on every Snowflake account)
 
@@ -13,86 +13,80 @@ from relationalai.semantics import Model, Date, Float, Integer, String
 
 model = Model("TPC-H Supply Chain")
 
-# Source tables — nested class mirrors database.schema.table hierarchy
-class Sources:
-    class snowflake_sample_data:
-        class tpch_sf1:
-            region = model.Table("SNOWFLAKE_SAMPLE_DATA.TPCH_SF1.REGION")
-            nation = model.Table("SNOWFLAKE_SAMPLE_DATA.TPCH_SF1.NATION")
-            supplier = model.Table("SNOWFLAKE_SAMPLE_DATA.TPCH_SF1.SUPPLIER")
-            customer = model.Table("SNOWFLAKE_SAMPLE_DATA.TPCH_SF1.CUSTOMER")
-            orders = model.Table("SNOWFLAKE_SAMPLE_DATA.TPCH_SF1.ORDERS")
-            lineitem = model.Table("SNOWFLAKE_SAMPLE_DATA.TPCH_SF1.LINEITEM")
-            part = model.Table("SNOWFLAKE_SAMPLE_DATA.TPCH_SF1.PART")
-            partsupp = model.Table("SNOWFLAKE_SAMPLE_DATA.TPCH_SF1.PARTSUPP")
-
-src = Sources.snowflake_sample_data.tpch_sf1
-
-# --- Concepts with identity ---
 Region = model.Concept("Region", identify_by={"id": Integer})
 Region.name = model.Property(f"{Region} has {String:name}")
-model.define(Region.new(id=src.region.R_REGIONKEY, name=src.region.R_NAME))
 
 Nation = model.Concept("Nation", identify_by={"id": Integer})
 Nation.name = model.Property(f"{Nation} has {String:name}")
-# Functional FK (each Nation in exactly one Region) → Property
 Nation.region = model.Property(f"{Nation} is within {Region:region}")
-model.define(Nation.new(
-    id=src.nation.N_NATIONKEY,
-    name=src.nation.N_NAME,
-    region=Region.lookup(id=src.nation.N_REGIONKEY),
-))
 
 Customer = model.Concept("Customer", identify_by={"id": Integer})
 Customer.name = model.Property(f"{Customer} has {String:name}")
 Customer.account_balance = model.Property(f"{Customer} has {Float:account_balance}")
-# Functional FK (each Customer in exactly one Nation) → Property
 Customer.nation = model.Property(f"{Customer} is in {Nation:nation}")
-model.define(Customer.new(id=src.customer.C_CUSTKEY))
-cust = Customer.ref()
-model.define(cust.name(src.customer.C_NAME)).where(
-    cust.lookup(id=src.customer.C_CUSTKEY))
-cust = Customer.ref()
-model.define(cust.account_balance(src.customer.C_ACCTBAL)).where(
-    cust.lookup(id=src.customer.C_CUSTKEY))
-cust = Customer.ref()
-model.define(cust.nation(Nation.lookup(id=src.customer.C_NATIONKEY))).where(
-    cust.lookup(id=src.customer.C_CUSTKEY))
 
 Order = model.Concept("Order", identify_by={"id": Integer})
 Order.total_price = model.Property(f"{Order} has {Float:total_price}")
 Order.order_date = model.Property(f"{Order} has {Date:order_date}")
 Order.customer = model.Property(f"{Order} is placed by {Customer:customer}")
-model.define(Order.new(id=src.orders.O_ORDERKEY))
-ord_ref = Order.ref()
-model.define(ord_ref.customer(Customer.lookup(id=src.orders.O_CUSTKEY))).where(
-    ord_ref.lookup(id=src.orders.O_ORDERKEY))
 
-# Junction table with compound identity
 PartSupply = model.Concept("PartSupply", identify_by={"part_id": Integer, "supplier_id": Integer})
 PartSupply.available_quantity = model.Property(f"{PartSupply} has {Integer:available_quantity}")
 PartSupply.cost = model.Property(f"{PartSupply} has {Float:cost}")
+
+# --- Regions ---
+region = model.Table("SNOWFLAKE_SAMPLE_DATA.TPCH_SF1.REGION")
+model.define(Region.new(id=region.R_REGIONKEY, name=region.R_NAME))
+
+# --- Nations ---
+nation = model.Table("SNOWFLAKE_SAMPLE_DATA.TPCH_SF1.NATION")
+model.define(Nation.new(
+    id=nation.N_NATIONKEY,
+    name=nation.N_NAME,
+    region=Region.lookup(id=nation.N_REGIONKEY),
+))
+
+# --- Customers ---
+customer = model.Table("SNOWFLAKE_SAMPLE_DATA.TPCH_SF1.CUSTOMER")
+model.define(Customer.new(
+    id=customer.C_CUSTKEY,
+    name=customer.C_NAME,
+    account_balance=customer.C_ACCTBAL,
+    nation=Nation.lookup(id=customer.C_NATIONKEY),
+))
+
+# --- Orders ---
+orders = model.Table("SNOWFLAKE_SAMPLE_DATA.TPCH_SF1.ORDERS")
+model.define(Order.new(
+    id=orders.O_ORDERKEY,
+    total_price=orders.O_TOTALPRICE,
+    order_date=orders.O_ORDERDATE,
+    customer=Customer.lookup(id=orders.O_CUSTKEY),
+))
+
+# --- Part supply ---
+partsupp = model.Table("SNOWFLAKE_SAMPLE_DATA.TPCH_SF1.PARTSUPP")
 model.define(PartSupply.new(
-    part_id=src.partsupp.PS_PARTKEY,
-    supplier_id=src.partsupp.PS_SUPPKEY,
-    available_quantity=src.partsupp.PS_AVAILQTY,
-    cost=src.partsupp.PS_SUPPLYCOST,
+    part_id=partsupp.PS_PARTKEY,
+    supplier_id=partsupp.PS_SUPPKEY,
+    available_quantity=partsupp.PS_AVAILQTY,
+    cost=partsupp.PS_SUPPLYCOST,
 ))
 ```
 
 **Patterns demonstrated:**
-- Sources class for table organization
-- `Property` for scalars AND functional FKs (each Order has one Customer); `Relationship` for multi-valued links and junction patterns
+
+- Functional properties for order totals, customer names and the links from orders to regions through customers and nations
 - `lookup()` for FK binding (maps FK column to referenced entity's identity)
-- Inline property binding in `.new()` for compact entity creation
+- One `.new()` per source row, binding every mapped scalar and FK column inline, nullable ones included (each concept declares `identify_by`)
 - Compound identity for junction table (PartSupply)
-- Domain names (Customer, Order) not schema names (CUSTOMER, ORDERS)
+- Domain names such as `Order` for the records in `ORDERS`
 
 ---
 
 ## Example 2: Derived concepts from column values + bridge entity
 
-Deriving new concepts from distinct column values (no dedicated source table), and creating a bridge entity that joins two concepts through a third. Illustrated with a piecewise-linear curve setup — Channel/Country concepts are derived from allocation columns, and PiecewiseLinearSegment bridges Allocation and Segment.
+Deriving new concepts from distinct column values (no dedicated source table), and creating a bridge entity that pairs two concepts through a third. Illustrated with piecewise-linear return curves: Channel and Country are created from allocation columns, each Segment belongs to a curve (PWL), and AllocationSegment pairs each allocation with the segments of its curve.
 
 **Source:** `OPS_DB.PUBLIC`
 
@@ -101,99 +95,61 @@ from relationalai.semantics import Float, Integer, Model, String
 
 model = Model("Allocation Curves")
 
-class Sources:
-    class ops_db:
-        class public:
-            allocations = model.Table("OPS_DB.PUBLIC.ALLOCATIONS")
-            allocation_pwl_segments = model.Table("OPS_DB.PUBLIC.ALLOCATION_PWL_SEGMENTS")
+# Each segment of a piecewise-linear return curve covers a span of spending at one marginal return.
+PWL = model.Concept("PWL", identify_by={"pwl_id": String})
 
-allocations = Sources.ops_db.public.allocations
-segments = Sources.ops_db.public.allocation_pwl_segments
+Segment = model.Concept("Segment", identify_by={"pwl": PWL, "number": Integer})
+Segment.length = model.Property(f"{Segment} has {Float:length}")
+Segment.marginal_return = model.Property(f"{Segment} has {Float:marginal_return}")
 
-# --- Enumeration concepts from column values ---
-# These aren't their own tables — they're derived from unique values in a column.
-# They are concepts because allocations are grouped and filtered by them.
 Channel = model.Concept("Channel", identify_by={"name": String})
-model.define(Channel.new(name=allocations.channel))
-
 Country = model.Concept("Country", identify_by={"name": String})
-model.define(Country.new(name=allocations.country))
 
-# --- Primary entity with scalar properties + concept relationships ---
 Allocation = model.Concept("Allocation", identify_by={"aid": String})
 Allocation.min_budget = model.Property(f"{Allocation} has {Float:min_budget}")
 Allocation.max_budget = model.Property(f"{Allocation} has {Float:max_budget}")
-Allocation.channel = model.Property(
-    f"{Allocation} runs on {Channel:channel}")
-Allocation.country = model.Property(
-    f"{Allocation} is in {Country:country}")
+Allocation.channel = model.Property(f"{Allocation} runs on {Channel:channel}")
+Allocation.country = model.Property(f"{Allocation} is in {Country:country}")
+Allocation.pwl = model.Property(f"{Allocation} earns returns along {PWL:pwl}")
 
-# --- PWL curve and Segment concepts (declared so the bridge below can reference them) ---
-PWL = model.Concept("PWL", identify_by={"pwl_id": String})
-Segment = model.Concept("Segment", identify_by={"sid": String})
-Allocation.pwl = model.Relationship(
-    f"{Allocation} has pwl {PWL}")
+AllocationSegment = model.Concept("AllocationSegment", identify_by={"allocation": Allocation, "segment": Segment})
+Allocation.segments = AllocationSegment.allocation.alt(f"{Allocation:allocation} has segment {AllocationSegment}")
+model.define(AllocationSegment.new(allocation=Allocation, segment=Segment)).where(Allocation.pwl == Segment.pwl)
 
-# Create entities and bind scalars
-model.define(
-    al := Allocation.new(aid=allocations.allocation_id),
-    al.min_budget(allocations.min_budget),
-    al.max_budget(allocations.max_budget),
-)
+# --- Return curves ---
+segments = model.Table("OPS_DB.PUBLIC.ALLOCATION_PWL_SEGMENTS")
+model.define(Segment.new(
+    pwl=PWL.new(pwl_id=segments.pwl_id),
+    number=segments.segment,
+    length=segments.segment_length,
+    marginal_return=segments.marginal_return,
+))
 
-# Bind concept relationships via lookup
-al_ref = Allocation.ref()
-ch_ref = Channel.ref()
-model.define(al_ref.channel(ch_ref)).where(
-    al_ref.lookup(aid=allocations.allocation_id),
-    ch_ref.lookup(name=allocations.channel),
-)
-
-# --- Bridge entity (joins two concepts through a third) ---
-PiecewiseLinearSegment = model.Concept("PiecewiseLinearSegment")
-PiecewiseLinearSegment.to_allocation = model.Property(
-    f"{PiecewiseLinearSegment} models {Allocation:to_allocation}")
-PiecewiseLinearSegment.segment = model.Property(
-    f"{PiecewiseLinearSegment} uses {Segment:segment}")
-PiecewiseLinearSegment.segment_length = model.Property(
-    f"{PiecewiseLinearSegment} has {Float:segment_length}")
-PiecewiseLinearSegment.marginal_return = model.Property(
-    f"{PiecewiseLinearSegment} has {Float:marginal_return}")
-
-# Create bridge entities by joining through PWL curve
-pwl_ref = PWL.ref()
-seg_ref = Segment.ref()
-al_ref = Allocation.ref()
-model.define(
-    PiecewiseLinearSegment.new(
-        to_allocation=al_ref,
-        segment=seg_ref,
-        segment_length=segments.segment_length,
-        marginal_return=segments.marginal_return,
-    )
-).where(
-    al_ref.pwl(pwl_ref),
-    pwl_ref.lookup(pwl_id=segments.pwl_id),
-    seg_ref.lookup(sid=segments.segment),
-)
-
-# Reverse relationship via .alias()
-Allocation.segments = PiecewiseLinearSegment.to_allocation.alias(
-    f"{Allocation} has segment {PiecewiseLinearSegment}")
+# --- Allocations ---
+allocations = model.Table("OPS_DB.PUBLIC.ALLOCATIONS")
+model.define(Allocation.new(
+    aid=allocations.allocation_id,
+    min_budget=allocations.min_budget,
+    max_budget=allocations.max_budget,
+    channel=Channel.new(name=allocations.channel),
+    country=Country.new(name=allocations.country),
+    pwl=PWL.lookup(pwl_id=allocations.pwl_id),
+))
 ```
 
 **Patterns demonstrated:**
-- Derived concepts from column values (not their own table)
-- `Property` for scalars, `Relationship` for concept links
-- `:=` walrus operator for inline entity creation + property binding
-- Bridge entity joining two concepts through a third (PWL)
-- `.alias()` for reverse relationship navigation
+
+- Derived concepts from column values (not their own table), created inline: `channel=Channel.new(name=...)`
+- A concept identified by another concept plus a number (`Segment` by its curve and number), created with its curve in one `.new()`
+- One `.new()` per source row: scalar columns and concept links as keywords; `lookup()` to link to entities established elsewhere (`pwl=PWL.lookup(...)`)
+- Bridge entity joining two concepts through a third, matched on concepts rather than source columns (`Allocation.pwl == Segment.pwl`)
+- `.alt()` for the inverse, so it needs no loading statement
 
 ---
 
 ## Example 3: CSV loading + cross-product decision concepts
 
-Loading CSV source data, building cross-product decision concepts for a constrained cartesian, and computing derived properties from joined data. Illustrated with a machine-maintenance scheduling model.
+For each planning period, a technician can service machines of the types they are qualified to maintain. Availability determines capacity in hours. The inputs are pandas DataFrames named `machines_df`, `technicians_df`, `qualifications_df` and `availability_df`, read from the corresponding CSV files.
 
 **Source:** Local CSV files
 
@@ -202,117 +158,95 @@ from relationalai.semantics import Float, Integer, Model, String
 
 model = Model("Machine Maintenance")
 
-# --- Source data (DataFrames read from the CSV files) ---
-machines_data = model.data(machines_df)
-qual_data = model.data(qualifications_df)
-avail_data = model.data(availability_df)
-
-# --- Enumeration concept: machine type ---
-# The machine-type code is shared by the machines and qualifications sources, and the
-# machines source folds its description in next to it (code + description pair), so it
-# is a concept keyed by the code, populated from both sources.
+# Qualifications list machine types by code. The machine catalog also names each type.
 MachineType = model.Concept("MachineType", identify_by={"code": String})
 MachineType.description = model.Property(f"{MachineType} has {String:description}")
-model.define(MachineType.new(
-    code=machines_data["machine_type"], description=machines_data["machine_type_desc"]))
-model.define(MachineType.new(code=qual_data["machine_type"]))  # code-only source
 
-# --- Base entities from CSV ---
+Location = model.Concept("Location", identify_by={"name": String})
+
 Machine = model.Concept("Machine", identify_by={"machine_id": String})
 Machine.machine_type = model.Property(f"{Machine} has type {MachineType:machine_type}")
 Machine.facility = model.Property(f"{Machine} at {String:facility}")
-Machine.location = model.Property(f"{Machine} in {String:location}")
-Machine.failure_probability = model.Property(
-    f"{Machine} has failure probability {Float:failure_probability}")
-Machine.maintenance_duration_hours = model.Property(
-    f"{Machine} requires {Integer:maintenance_duration_hours} hours")
-model.define(Machine.new(
-    machines_data.to_schema(exclude=["machine_type", "machine_type_desc"]),
-    machine_type=MachineType.lookup(code=machines_data["machine_type"]),
-))
+Machine.location = model.Property(f"{Machine} in {Location:location}")
+Machine.failure_probability = model.Property(f"{Machine} has failure probability {Float:failure_probability}")
+Machine.maintenance_duration_hours = model.Property(f"{Machine} requires {Integer:maintenance_duration_hours} hours")
 
 Technician = model.Concept("Technician", identify_by={"technician_id": String})
-Technician.base_location = model.Property(f"{Technician} based in {String:base_location}")
+Technician.base_location = model.Property(f"{Technician} based in {Location:base_location}")
 Technician.hourly_rate = model.Property(f"{Technician} has hourly rate {Float:hourly_rate}")
-Technician.max_weekly_hours = model.Property(
-    f"{Technician} has max weekly hours {Integer:max_weekly_hours}")
-model.define(Technician.new(model.data(technicians_df).to_schema()))
+Technician.max_weekly_hours = model.Property(f"{Technician} has max weekly hours {Integer:max_weekly_hours}")
 
-# Qualification: compound identity linking technician to machine type
-Qualification = model.Concept("Qualification",
-    identify_by={"technician": Technician, "machine_type": MachineType})
-model.define(Qualification.new(
-    technician=Technician.lookup(technician_id=qual_data["technician_id"]),
-    machine_type=MachineType.lookup(code=qual_data["machine_type"]),
+Qualification = model.Concept("Qualification", identify_by={"technician": Technician, "machine_type": MachineType})
+
+Period = model.Concept("Period", identify_by={"pid": Integer})
+
+TechnicianPeriod = model.Concept("TechnicianPeriod", identify_by={"technician": Technician, "period": Period})
+TechnicianPeriod.availability = model.Property(f"{TechnicianPeriod} has availability {Float:availability}")
+TechnicianPeriod.capacity_hours = model.Property(f"{TechnicianPeriod} has available hours {Float:capacity_hours}")
+model.define(TechnicianPeriod.capacity_hours(TechnicianPeriod.availability * TechnicianPeriod.technician.max_weekly_hours))
+
+TechnicianMachinePeriod = model.Concept("TechnicianMachinePeriod", identify_by={"technician": Technician, "machine": Machine, "period": Period})
+TechnicianMachinePeriod.same_location = model.Property(f"{TechnicianMachinePeriod} same location flag {Integer:same_location}")
+model.define(TechnicianMachinePeriod.new(technician=Technician, machine=Machine, period=Period)).where(
+    Qualification.technician(Technician),
+    Qualification.machine_type(Machine.machine_type),
+)
+model.where(
+    TechnicianMachinePeriod.technician.base_location == TechnicianMachinePeriod.machine.location,
+).define(TechnicianMachinePeriod.same_location(1))
+model.where(
+    TechnicianMachinePeriod.technician.base_location != TechnicianMachinePeriod.machine.location,
+).define(TechnicianMachinePeriod.same_location(0))
+
+# --- Machines ---
+machines_data = model.data(machines_df)
+model.define(Machine.new(
+    machines_data.to_schema(exclude=["machine_type", "machine_type_desc", "location"]),
+    machine_type=MachineType.new(code=machines_data["machine_type"], description=machines_data["machine_type_desc"]),
+    location=Location.new(name=machines_data["location"]),
 ))
 
-# Period: discrete planning horizon (no source table — generated)
-Period = model.Concept("Period", identify_by={"pid": Integer})
+# --- Technicians ---
+technicians_data = model.data(technicians_df)
+model.define(Technician.new(
+    technicians_data.to_schema(exclude=["base_location"]),
+    base_location=Location.new(name=technicians_data["base_location"]),
+))
+
+# --- Qualifications ---
+qual_data = model.data(qualifications_df)
+model.define(Qualification.new(
+    technician=Technician.lookup(technician_id=qual_data["technician_id"]),
+    machine_type=MachineType.new(code=qual_data["machine_type"]),
+))
+
+# --- Planning periods ---
 model.define(Period.new(pid=model.data([{"pid": t} for t in range(1, 5)])["pid"]))
 
-# --- Cross-product concepts for decision space ---
-
-# TechnicianPeriod: availability per period (with derived capacity)
-TechnicianPeriod = model.Concept("TechnicianPeriod",
-    identify_by={"technician": Technician, "period": Period})
-TechnicianPeriod.capacity_hours = model.Property(
-    f"{TechnicianPeriod} has available hours {Float:capacity_hours}")
-
-# Populate from availability data with derived property
-TcInit = Technician.ref()
-PrInit = Period.ref()
+# --- Technician availability ---
+avail_data = model.data(availability_df)
 model.define(TechnicianPeriod.new(
-    technician=TcInit, period=PrInit,
-    capacity_hours=avail_data["available"] * TcInit.max_weekly_hours
-)).where(
-    TcInit.technician_id == avail_data["technician_id"],
-    PrInit.pid == avail_data["period"],
-)
-
-# TechnicianMachinePeriod: restricted to qualified pairs only
-TechnicianMachinePeriod = model.Concept("TechnicianMachinePeriod",
-    identify_by={"technician": Technician, "machine": Machine, "period": Period})
-TechnicianMachinePeriod.same_location = model.Property(
-    f"{TechnicianMachinePeriod} same location flag {Integer:same_location}")
-
-# Constrained cross-product — only qualified (tech, machine) pairs
-QualRef = Qualification.ref()
-model.define(TechnicianMachinePeriod.new(
-    technician=Technician, machine=Machine, period=Period
-)).where(
-    QualRef.technician(Technician),
-    QualRef.machine_type(Machine.machine_type),  # joins through MachineType, not on text
-)
-
-# Derived property: co-location flag
-TmpRef = TechnicianMachinePeriod.ref()
-TmpTech = Technician.ref()
-TmpMach = Machine.ref()
-model.where(
-    TmpRef.technician(TmpTech), TmpRef.machine(TmpMach),
-    TmpTech.base_location == TmpMach.location
-).define(TmpRef.same_location(1))
-model.where(
-    TmpRef.technician(TmpTech), TmpRef.machine(TmpMach),
-    TmpTech.base_location != TmpMach.location
-).define(TmpRef.same_location(0))
+    technician=Technician.lookup(technician_id=avail_data["technician_id"]),
+    period=Period.lookup(pid=avail_data["period"]),
+    availability=avail_data["available"],
+))
 ```
 
 **Patterns demonstrated:**
-- CSV data loading via `model.data(df).to_schema()`
-- Enumeration concept (MachineType) from a code + description pair, shared by two sources
+
+- Loading DataFrames with `model.data(df)` and matching column names with `to_schema()`
+- Enumeration concepts created inline from each row that names a value: MachineType from a machine's code + description pair or a qualification's code, Location from machines and technicians
 - Generated concepts (Period) with no source table
 - Compound identity for junction concepts (Qualification)
 - Cross-product decision concepts (TechnicianMachinePeriod)
 - **Constrained** cross-product (`.where()` restricts to qualified pairs — avoids full cartesian)
-- `.ref()` for joining back to base concepts in derived property rules
 - Derived properties computed from joined data (capacity_hours, same_location)
 
 ---
 
 ## Example 4: Many concepts + self-referential hierarchy
 
-Scaling to many concepts with a self-referential relationship (entity → entity of the same type). Shows individual `Property` declarations per scalar, `Relationship` for multi-valued concept-to-concept links, and identity fields limited to true natural keys. Illustrated with a supply chain where SKUs point to SKUs via a bill-of-materials pattern.
+Scaling to many concepts with a self-referential relationship (entity → entity of the same type). Shows individual `Property` declarations per scalar, `Relationship` for multi-valued concept-to-concept links, and identity fields limited to true natural keys. Illustrated with a supply chain where SKUs point to SKUs via a bill-of-materials pattern. The example loads each entity's ID and each bill's input and output SKUs; its other properties are declared but not loaded.
 
 **Source:** `SUPPLY_CHAIN.PUBLIC`
 
@@ -320,29 +254,6 @@ Scaling to many concepts with a self-referential relationship (entity → entity
 from relationalai.semantics import Model, Date, Float, Integer, String
 
 model = Model("Supply Chain Network")
-
-# ── Source Tables ────────────────────────────────────────────────
-class Sources:
-    class supply_chain:
-        class public:
-            bill_of_materials = model.Table("SUPPLY_CHAIN.PUBLIC.BILL_OF_MATERIALS")
-            business = model.Table("SUPPLY_CHAIN.PUBLIC.BUSINESS")
-            demand = model.Table("SUPPLY_CHAIN.PUBLIC.DEMAND")
-            operation = model.Table("SUPPLY_CHAIN.PUBLIC.OPERATION")
-            shipment = model.Table("SUPPLY_CHAIN.PUBLIC.SHIPMENT")
-            site = model.Table("SUPPLY_CHAIN.PUBLIC.SITE")
-            sku = model.Table("SUPPLY_CHAIN.PUBLIC.SKU")
-
-src = Sources.supply_chain.public
-
-# ── Concepts (identity = true natural key only) ──────────────────
-Site = model.Concept("Site", identify_by={"id": String})
-Site.name = model.Property(f"{Site} has {String:name}")
-Site.site_type = model.Property(f"{Site} has {String:site_type}")
-Site.city = model.Property(f"{Site} has {String:city}")
-Site.region = model.Property(f"{Site} has {String:region}")
-Site.country = model.Property(f"{Site} has {String:country}")
-model.define(Site.new(id=src.site["ID"]))
 
 StockKeepingUnit = model.Concept("StockKeepingUnit", identify_by={"id": String})
 StockKeepingUnit.name = model.Property(f"{StockKeepingUnit} has {String:name}")
@@ -352,7 +263,14 @@ StockKeepingUnit.unit_cost = model.Property(f"{StockKeepingUnit} has {Float:unit
 StockKeepingUnit.lead_time_days = model.Property(f"{StockKeepingUnit} has {Integer:lead_time_days}")
 StockKeepingUnit.unit_of_measure = model.Property(f"{StockKeepingUnit} has {String:unit_of_measure}")
 StockKeepingUnit.unit_price = model.Property(f"{StockKeepingUnit} has {Float:unit_price}")
-model.define(StockKeepingUnit.new(id=src.sku["ID"]))
+
+Site = model.Concept("Site", identify_by={"id": String})
+Site.name = model.Property(f"{Site} has {String:name}")
+Site.site_type = model.Property(f"{Site} has {String:site_type}")
+Site.city = model.Property(f"{Site} has {String:city}")
+Site.region = model.Property(f"{Site} has {String:region}")
+Site.country = model.Property(f"{Site} has {String:country}")
+Site.produces_sku = model.Relationship(f"{Site} produces {StockKeepingUnit}")
 
 Business = model.Concept("Business", identify_by={"id": String})
 Business.name = model.Property(f"{Business} has {String:name}")
@@ -360,59 +278,76 @@ Business.contact_email = model.Property(f"{Business} has {String:contact_email}"
 Business.business_type = model.Property(f"{Business} has {String:business_type}")
 Business.value_tier = model.Property(f"{Business} has {String:value_tier}")
 Business.reliability_score = model.Property(f"{Business} has {Float:reliability_score}")
-model.define(Business.new(id=src.business["ID"]))
+Business.operates_site = model.Relationship(f"{Business} operates {Site}")
 
 Operation = model.Concept("Operation", identify_by={"id": String})
 Operation.operation_type = model.Property(f"{Operation} has {String:operation_type}")
-model.define(Operation.new(id=src.operation["ID"]))
+Operation.transformation = model.Relationship(f"{Operation} transforms at {Site}")
 
 Demand = model.Concept("Demand", identify_by={"id": String})
 Demand.quantity = model.Property(f"{Demand} has {Integer:quantity}")
 Demand.due_date = model.Property(f"{Demand} has {Date:due_date}")
 Demand.priority = model.Property(f"{Demand} has {String:priority}")
-model.define(Demand.new(id=src.demand["ID"]))
 
 BillOfMaterials = model.Concept("BillOfMaterials", identify_by={"id": String})
 BillOfMaterials.input_quantity = model.Property(f"{BillOfMaterials} has {Integer:input_quantity}")
-model.define(BillOfMaterials.new(id=src.bill_of_materials["ID"]))
+BillOfMaterials.output_sku = model.Property(f"{BillOfMaterials} outputs {StockKeepingUnit:output_sku}")
+BillOfMaterials.input_sku = model.Property(f"{BillOfMaterials} inputs {StockKeepingUnit:input_sku}")
+BillOfMaterials.at_site = model.Property(f"{BillOfMaterials} at {Site:at_site}")
+StockKeepingUnit.bom_components = model.Relationship(f"{StockKeepingUnit} requires {StockKeepingUnit:component} for assembly")
+model.define(BillOfMaterials.output_sku.bom_components(BillOfMaterials.input_sku))
 
 Shipment = model.Concept("Shipment", identify_by={"id": String})
 Shipment.quantity = model.Property(f"{Shipment} has {Integer:quantity}")
 Shipment.status = model.Property(f"{Shipment} has {String:status}")
-model.define(Shipment.new(id=src.shipment["ID"]))
 
-# ── Multi-valued concept-to-concept associations (Relationship) ──
-Site.produces_sku = model.Relationship(
-    f"{Site} produces {StockKeepingUnit}")
-Operation.transformation = model.Relationship(
-    f"{Operation} transforms at {Site}")
-Business.operates_site = model.Relationship(
-    f"{Business} operates {Site}")
-# Self-referential: SKU → SKU for BOM assembly
-StockKeepingUnit.bom_components = model.Relationship(
-    f"{StockKeepingUnit} requires {StockKeepingUnit} for assembly")
-# BOM links to concepts
-BillOfMaterials.output_sku = model.Relationship(
-    f"{BillOfMaterials} outputs {StockKeepingUnit}")
-BillOfMaterials.input_sku = model.Relationship(
-    f"{BillOfMaterials} inputs {StockKeepingUnit}")
-BillOfMaterials.at_site = model.Relationship(
-    f"{BillOfMaterials} at {Site}")
+# --- Stock keeping units ---
+sku = model.Table("SUPPLY_CHAIN.PUBLIC.SKU")
+model.define(StockKeepingUnit.new(id=sku["ID"]))
+
+# --- Sites ---
+site = model.Table("SUPPLY_CHAIN.PUBLIC.SITE")
+model.define(Site.new(id=site["ID"]))
+
+# --- Businesses ---
+business = model.Table("SUPPLY_CHAIN.PUBLIC.BUSINESS")
+model.define(Business.new(id=business["ID"]))
+
+# --- Operations ---
+operation = model.Table("SUPPLY_CHAIN.PUBLIC.OPERATION")
+model.define(Operation.new(id=operation["ID"]))
+
+# --- Demand ---
+demand = model.Table("SUPPLY_CHAIN.PUBLIC.DEMAND")
+model.define(Demand.new(id=demand["ID"]))
+
+# --- Bills of materials ---
+bill_of_materials = model.Table("SUPPLY_CHAIN.PUBLIC.BILL_OF_MATERIALS")
+model.define(BillOfMaterials.new(
+    id=bill_of_materials["ID"],
+    output_sku=StockKeepingUnit.lookup(id=bill_of_materials["OUTPUT_SKU_ID"]),
+    input_sku=StockKeepingUnit.lookup(id=bill_of_materials["INPUT_SKU_ID"]),
+))
+
+# --- Shipments ---
+shipment = model.Table("SUPPLY_CHAIN.PUBLIC.SHIPMENT")
+model.define(Shipment.new(id=shipment["ID"]))
 ```
 
 **Patterns demonstrated:**
+
 - Identity limited to true natural key (`{"id": String}`) — other attributes as Properties
 - Individual `Property` for each scalar attribute (not bundled)
-- `Relationship` for multi-valued concept-to-concept links
+- `Relationship` for multi-valued concept-to-concept links; `Property` for a bill's single output SKU, input SKU and site
 - Self-referential relationship (SKU → SKU for BOM assembly)
-- Bracket syntax for column access (`src.site["ID"]`)
+- Bracket syntax for column access (`site["ID"]`)
 - Categorical columns (`Shipment.status`, `Demand.priority`, `StockKeepingUnit.category`) kept as `String` here: each sits on one table and is display-only in this build. Make one an enumeration concept once it is shared across tables, grouped or filtered on, or has attributes of its own (SKILL.md § Categorical values)
 
 ---
 
 ## Example 5: Large-scale model with bidirectional inverses, unary flags, and role-named relationships
 
-Patterns for a large model (10+ source tables, 10+ concepts): unary `Relationship` flags derived from status columns, bidirectional relationships with explicit inverses, role-named relationships for self-referential cases (e.g., source/target both pointing to the same concept), and the walrus operator for compact entity-and-properties binding. Illustrated with a multi-entity operational knowledge graph.
+Transactions connect customers in two roles, sender and recipient. The model also describes the facilities that route transactions, the customers' contracts, inventory shortages, incidents and revenue forecasts.
 
 **Source:** `OPS_DB.RAW`
 
@@ -421,226 +356,181 @@ from relationalai.semantics import Date, DateTime, Float, Integer, Model, String
 
 model = Model("Multi-Entity Network")
 
-# ── Source Tables (14 tables across one schema) ──────────────────
-class Sources:
-    class ops_db:
-        class raw:
-            regional_risk = model.Table("OPS_DB.RAW.REGIONAL_RISK")
-            customers = model.Table("OPS_DB.RAW.CUSTOMERS")
-            plans_contracts = model.Table("OPS_DB.RAW.PLANS_CONTRACTS")
-            billing_events = model.Table("OPS_DB.RAW.BILLING_EVENTS")
-            facilities = model.Table("OPS_DB.RAW.FACILITIES")
-            parts_inventory = model.Table("OPS_DB.RAW.PARTS_INVENTORY")
-            equipment = model.Table("OPS_DB.RAW.EQUIPMENT")
-            equipment_health = model.Table("OPS_DB.RAW.EQUIPMENT_HEALTH")
-            incidents = model.Table("OPS_DB.RAW.INCIDENTS")
-            transactions = model.Table("OPS_DB.RAW.TRANSACTIONS")
-            supplier_orders = model.Table("OPS_DB.RAW.SUPPLIER_ORDERS")
-            campaigns = model.Table("OPS_DB.RAW.CAMPAIGNS")
-            promotion_redemptions = model.Table("OPS_DB.RAW.PROMOTION_REDEMPTIONS")
-            revenue_forecast = model.Table("OPS_DB.RAW.REVENUE_FORECAST")
-
-raw = Sources.ops_db.raw
-
-# ── Location (geographic entity) ──────────────────────────────────
-Location = model.Concept("Location", identify_by={"id": Integer})
+Location = model.Concept("Location", identify_by={"postal_code": Integer})
 Location.region = model.Property(f"{Location} has {String:region}")
 Location.flood_risk_index = model.Property(f"{Location} has {Float:flood_risk_index}")
 Location.population_density = model.Property(f"{Location} has {Integer:population_density}")
 
-model.define(
-    loc := Location.new(id=raw.regional_risk.POSTAL_CODE),
-    loc.region(raw.regional_risk.REGION),
-    loc.flood_risk_index(raw.regional_risk.FLOOD_RISK_INDEX),
-    loc.population_density(raw.regional_risk.POPULATION_DENSITY),
-)
-
-# ── Part (inventory entity with unary flag) ───────────────────────
 Part = model.Concept("Part", identify_by={"id": String})
 Part.name = model.Property(f"{Part} has {String:name}")
 Part.quantity_on_hand = model.Property(f"{Part} has {Integer:quantity_on_hand}")
 Part.reorder_point = model.Property(f"{Part} has {Integer:reorder_point}")
 Part.unit_cost = model.Property(f"{Part} has {Float:unit_cost}")
 Part.stock_status = model.Property(f"{Part} has {String:stock_status}")
-# Unary flag — boolean status promoted to Relationship
 Part.is_critical_shortage = model.Relationship(f"{Part} is critical shortage")
-
-model.define(
-    p := Part.new(id=raw.parts_inventory.PART_ID),
-    p.name(raw.parts_inventory.PART_NAME),
-    p.quantity_on_hand(raw.parts_inventory.QUANTITY_ON_HAND),
-    p.reorder_point(raw.parts_inventory.REORDER_POINT),
-    p.unit_cost(raw.parts_inventory.UNIT_COST_USD),
-    p.stock_status(raw.parts_inventory.STOCK_STATUS),
-)
-
-# Unary flag binding — condition from column value. The status is loaded from
-# data, so it is not a model.Enum: an unseen value would drop silently out of the
-# member comparison (SKILL.md § Categorical values).
 model.define(Part.is_critical_shortage()).where(
     Part.stock_status == "CRITICAL_SHORTAGE",
 )
 
-# ── Customer (with FK to Location + bidirectional inverse) ────────
 Customer = model.Concept("Customer", identify_by={"id": String})
 Customer.segment = model.Property(f"{Customer} has {String:segment}")
 Customer.lifetime_value = model.Property(f"{Customer} has {Float:lifetime_value}")
 Customer.churn_risk_score = model.Property(f"{Customer} has {Float:churn_risk_score}")
 Customer.status = model.Property(f"{Customer} has {String:status}")
-# Bidirectional relationships
-Customer.located_in = model.Property(
-    f"{Customer} located in {Location:located_in}")
-Location.has_customer = model.Relationship(
-    f"{Location} has customer {Customer}")
+Customer.located_in = model.Property(f"{Customer} located in {Location:located_in}")
+Location.has_customer = Customer.located_in.alt(f"{Location:located_in} has customer {Customer}")
 
-model.define(
-    c := Customer.new(id=raw.customers.CUST_ID),
-    c.segment(raw.customers.SEGMENT),
-    c.lifetime_value(raw.customers.LIFETIME_VALUE_USD),
-    c.churn_risk_score(raw.customers.CHURN_RISK_SCORE),
-    c.status(raw.customers.STATUS),
-)
-
-# FK binding with lookup — both directions
-cust_ref = Customer.ref()
-loc_ref = Location.ref()
-model.define(cust_ref.located_in(loc_ref)).where(
-    cust_ref.lookup(id=raw.customers.CUST_ID),
-    loc_ref.lookup(id=raw.customers.POSTAL_CODE),
-)
-cust_ref = Customer.ref()
-loc_ref = Location.ref()
-model.define(loc_ref.has_customer(cust_ref)).where(
-    loc_ref.lookup(id=raw.customers.POSTAL_CODE),
-    cust_ref.lookup(id=raw.customers.CUST_ID),
-)
-
-# ── Contract (unary flag from boolean column) ─────────────────────
 Contract = model.Concept("Contract", identify_by={"id": String})
 Contract.monthly_rate = model.Property(f"{Contract} has {Float:monthly_rate}")
 Contract.term_months = model.Property(f"{Contract} has {Integer:term_months}")
-Contract.for_customer = model.Property(
-    f"{Contract} for customer {Customer:for_customer}")
+Contract.for_customer = model.Property(f"{Contract} for customer {Customer:for_customer}")
 Contract.is_auto_renew = model.Relationship(f"{Contract} is auto renew")
 
-contract_ref = Contract.ref()
-model.define(contract_ref.is_auto_renew()).where(
-    contract_ref.lookup(id=raw.plans_contracts.CONTRACT_ID),
-    raw.plans_contracts.AUTO_RENEW == "True",
-)
-
-# ── Facility ─────────────────────────────────────────────────────
 Facility = model.Concept("Facility", identify_by={"id": String})
 Facility.capacity = model.Property(f"{Facility} has {Integer:capacity}")
-Facility.located_in = model.Property(
-    f"{Facility} located in {Location:located_in}")
-model.define(
-    f := Facility.new(id=raw.facilities.FACILITY_ID),
-    f.capacity(raw.facilities.CAPACITY),
-)
-fac_ref = Facility.ref()
-loc_ref = Location.ref()
-model.define(fac_ref.located_in(loc_ref)).where(
-    fac_ref.lookup(id=raw.facilities.FACILITY_ID),
-    loc_ref.lookup(id=raw.facilities.POSTAL_CODE),
-)
+Facility.located_in = model.Property(f"{Facility} located in {Location:located_in}")
 
-# ── Equipment (multi-FK: facility + part) ─────────────────────────
 Equipment = model.Concept("Equipment", identify_by={"id": String})
 Equipment.equipment_type = model.Property(f"{Equipment} has {String:equipment_type}")
-Equipment.installed_at = model.Property(
-    f"{Equipment} installed at {Facility:installed_at}")
-Equipment.uses_part = model.Relationship(
-    f"{Equipment} uses part {Part}")
-Equipment.has_outdated_firmware = model.Relationship(
-    f"{Equipment} has outdated firmware")
-# Inverses
-Facility.has_equipment = model.Relationship(
-    f"{Facility} has equipment {Equipment}")
-Part.used_in_equipment = model.Relationship(
-    f"{Part} used in equipment {Equipment}")
+Equipment.installed_at = model.Property(f"{Equipment} installed at {Facility:installed_at}")
+Facility.has_equipment = Equipment.installed_at.alt(f"{Facility:installed_at} has equipment {Equipment}")
+Equipment.has_outdated_firmware = model.Relationship(f"{Equipment} has outdated firmware")
 
-# ── Transaction (self-referential: source + target both → Customer) ──
 Transaction = model.Concept("Transaction", identify_by={"id": String})
-Transaction.duration_seconds = model.Property(
-    f"{Transaction} has {Integer:duration_seconds}")
-Transaction.quality_score = model.Property(
-    f"{Transaction} has {Float:quality_score}")
-# Role-named relationships — same target concept, different roles
-Transaction.source = model.Property(
-    f"{Transaction} has source {Customer:source}")
-Transaction.target = model.Property(
-    f"{Transaction} has target {Customer:target}")
-Transaction.routed_through = model.Property(
-    f"{Transaction} routed through {Facility:routed_through}")
+Transaction.duration_seconds = model.Property(f"{Transaction} has {Integer:duration_seconds}")
+Transaction.quality_score = model.Property(f"{Transaction} has {Float:quality_score}")
+Transaction.source = model.Property(f"{Transaction} has source {Customer:source}")
+Customer.sent_transaction = Transaction.source.alt(f"{Customer:source} sent transaction {Transaction}")
+Transaction.target = model.Property(f"{Transaction} has target {Customer:target}")
+Customer.received_transaction = Transaction.target.alt(f"{Customer:target} received transaction {Transaction}")
+Transaction.routed_through = model.Property(f"{Transaction} routed through {Facility:routed_through}")
 Transaction.is_dropped = model.Relationship(f"{Transaction} is dropped")
-# Inverses with role names
-Customer.sent_transaction = model.Relationship(
-    f"{Customer} sent transaction {Transaction}")
-Customer.received_transaction = model.Relationship(
-    f"{Customer} received transaction {Transaction}")
 
-# FK binding — same concept referenced by two different columns
-txn_ref = Transaction.ref()
-cust_ref = Customer.ref()
-model.define(txn_ref.source(cust_ref)).where(
-    txn_ref.lookup(id=raw.transactions.TXN_ID),
-    cust_ref.lookup(id=raw.transactions.SOURCE_CUST_ID),
-)
-txn_ref = Transaction.ref()
-cust_ref = Customer.ref()
-model.define(txn_ref.target(cust_ref)).where(
-    txn_ref.lookup(id=raw.transactions.TXN_ID),
-    cust_ref.lookup(id=raw.transactions.TARGET_CUST_ID),
-)
-txn_ref = Transaction.ref()
-model.define(txn_ref.is_dropped()).where(
-    txn_ref.lookup(id=raw.transactions.TXN_ID),
-    raw.transactions.TXN_STATUS == "DROPPED",
-)
-
-# ── Incident (unary flag from event type) ─────────────────────────
 Incident = model.Concept("Incident", identify_by={"id": String})
 Incident.severity = model.Property(f"{Incident} has {String:severity}")
 Incident.duration_minutes = model.Property(f"{Incident} has {Integer:duration_minutes}")
 Incident.is_outage = model.Relationship(f"{Incident} is outage")
 
-inc_ref = Incident.ref()
-model.define(inc_ref.is_outage()).where(
-    inc_ref.lookup(id=raw.incidents.EVENT_ID),
-    raw.incidents.EVENT_TYPE == "OUTAGE",
-)
-
-# ── RevenueForecast (standalone analytics entity) ─────────────────
 RevenueForecast = model.Concept("RevenueForecast", identify_by={"id": String})
-RevenueForecast.forecast_revenue = model.Property(
-    f"{RevenueForecast} has {Float:forecast_revenue}")
-RevenueForecast.actual_revenue = model.Property(
-    f"{RevenueForecast} has {Float:actual_revenue}")
+RevenueForecast.forecast_revenue = model.Property(f"{RevenueForecast} has {Float:forecast_revenue}")
+RevenueForecast.actual_revenue = model.Property(f"{RevenueForecast} has {Float:actual_revenue}")
 RevenueForecast.is_on_target = model.Relationship(f"{RevenueForecast} is on target")
 
-rf_ref = RevenueForecast.ref()
-model.define(rf_ref.is_on_target()).where(
-    rf_ref.lookup(id=raw.revenue_forecast.FORECAST_ID),
-    raw.revenue_forecast.STATUS == "ON_TARGET",
+# --- Locations ---
+regional_risk = model.Table("OPS_DB.RAW.REGIONAL_RISK")
+model.define(Location.new(
+    postal_code=regional_risk.POSTAL_CODE,
+    region=regional_risk.REGION,
+    flood_risk_index=regional_risk.FLOOD_RISK_INDEX,
+    population_density=regional_risk.POPULATION_DENSITY,
+))
+
+# --- Parts ---
+parts_inventory = model.Table("OPS_DB.RAW.PARTS_INVENTORY")
+model.define(Part.new(
+    id=parts_inventory.PART_ID,
+    name=parts_inventory.PART_NAME,
+    quantity_on_hand=parts_inventory.QUANTITY_ON_HAND,
+    reorder_point=parts_inventory.REORDER_POINT,
+    unit_cost=parts_inventory.UNIT_COST_USD,
+    stock_status=parts_inventory.STOCK_STATUS,
+))
+
+# --- Customers ---
+customers = model.Table("OPS_DB.RAW.CUSTOMERS")
+model.define(Customer.new(
+    id=customers.CUST_ID,
+    segment=customers.SEGMENT,
+    lifetime_value=customers.LIFETIME_VALUE_USD,
+    churn_risk_score=customers.CHURN_RISK_SCORE,
+    status=customers.STATUS,
+    located_in=Location.new(postal_code=customers.POSTAL_CODE),
+))
+
+# --- Contracts ---
+plans_contracts = model.Table("OPS_DB.RAW.PLANS_CONTRACTS")
+model.define(Contract.new(
+    id=plans_contracts.CONTRACT_ID,
+    monthly_rate=plans_contracts.MONTHLY_RATE_USD,
+    term_months=plans_contracts.TERM_MONTHS,
+    for_customer=Customer.lookup(id=plans_contracts.CUST_ID),
+))
+# The contract feed records renewal as text.
+model.where(plans_contracts.AUTO_RENEW == "True").define(
+    Contract.lookup(id=plans_contracts.CONTRACT_ID).is_auto_renew()
+)
+
+# --- Facilities ---
+facilities = model.Table("OPS_DB.RAW.FACILITIES")
+model.define(Facility.new(
+    id=facilities.FACILITY_ID,
+    capacity=facilities.CAPACITY,
+    located_in=Location.new(postal_code=facilities.POSTAL_CODE),
+))
+
+# --- Equipment ---
+equipment = model.Table("OPS_DB.RAW.EQUIPMENT")
+model.define(Equipment.new(
+    id=equipment.EQUIPMENT_ID,
+    equipment_type=equipment.EQUIPMENT_TYPE,
+    installed_at=Facility.lookup(id=equipment.FACILITY_ID),
+))
+model.where(equipment.FIRMWARE_STATUS == "OUTDATED").define(
+    Equipment.lookup(id=equipment.EQUIPMENT_ID).has_outdated_firmware()
+)
+
+# --- Transactions ---
+transactions = model.Table("OPS_DB.RAW.TRANSACTIONS")
+model.define(Transaction.new(
+    id=transactions.TXN_ID,
+    duration_seconds=transactions.DURATION_SECONDS,
+    quality_score=transactions.QUALITY_SCORE,
+    source=Customer.lookup(id=transactions.SOURCE_CUST_ID),
+    target=Customer.lookup(id=transactions.TARGET_CUST_ID),
+    routed_through=Facility.lookup(id=transactions.FACILITY_ID),
+))
+model.where(transactions.TXN_STATUS == "DROPPED").define(
+    Transaction.lookup(id=transactions.TXN_ID).is_dropped()
+)
+
+# --- Incidents ---
+incidents = model.Table("OPS_DB.RAW.INCIDENTS")
+model.define(Incident.new(
+    id=incidents.EVENT_ID,
+    severity=incidents.SEVERITY,
+    duration_minutes=incidents.DURATION_MINUTES,
+))
+model.where(incidents.EVENT_TYPE == "OUTAGE").define(
+    Incident.lookup(id=incidents.EVENT_ID).is_outage()
+)
+
+# --- Revenue forecasts ---
+revenue_forecast = model.Table("OPS_DB.RAW.REVENUE_FORECAST")
+model.define(RevenueForecast.new(
+    id=revenue_forecast.FORECAST_ID,
+    forecast_revenue=revenue_forecast.FORECAST_REVENUE_USD,
+    actual_revenue=revenue_forecast.ACTUAL_REVENUE_USD,
+))
+model.where(revenue_forecast.STATUS == "ON_TARGET").define(
+    RevenueForecast.lookup(id=revenue_forecast.FORECAST_ID).is_on_target()
 )
 ```
 
 **Patterns demonstrated:**
-- Large-scale model: 14 source tables, 12+ concepts
-- Walrus operator (`:=`) for compact entity creation + property binding
-- Unary flags from status/boolean columns (`is_critical_shortage`, `is_auto_renew`, `is_outage`, `is_dropped`, `is_on_target`)
-- Status columns (`Part.stock_status`, `Customer.status`) kept as `String` here: each sits on one table, and the one filter on it is captured by a unary flag. Make one an enumeration concept if questions group by it or another table carries the same codes (SKILL.md § Categorical values)
-- Bidirectional relationships with explicit inverses (both directions defined)
-- **Self-referential relationships**: source and target both reference Customer — distinct attribute names are the roles
-- Multi-FK binding: Equipment references both Facility and Part
+
+- Large-scale model: 9 source tables loaded into 9 concepts
+- One `.new()` per source row: scalar columns and functional FKs (`for_customer=Customer.lookup(...)`) as keywords; a location is created from every table that names its postal code
+- A shortage flag defined by the part's stock status, and flags loaded from contract, transaction, incident, equipment and forecast records
+- Text-valued stock and customer statuses
+- Bidirectional relationships: each inverse is the forward property read backwards with `.alt()`, so it needs no loading statement of its own
+- Role-named properties: a transaction's source and target are both customers, so each property is named for its role
 - Standalone analytics entities (RevenueForecast) with no FK to other concepts
 
 ---
 
 ## Example 6: Multi-schema sources with cross-system entity linking
 
-Modeling across multiple source schemas where the same business entity lives in different systems (e.g., a user identified by one ID in one system and a different user ID in another). Shows prefixed concept names to avoid collisions, individual `Property` per scalar, boolean flags as unary `Relationship`, and linking patterns that bridge identity systems.
+Modeling across multiple source schemas where the same business entity lives in different systems (e.g., a user identified by one ID in one system and a different user ID in another). Shows prefixed concept names to avoid collisions, individual `Property` per scalar, boolean flags as unary `Relationship`, and linking patterns that bridge identity systems. The example loads each entity's ID, each user's email and each work item's project; its other properties are declared but not loaded.
 
 **Source:** `OPS_DB.SYSTEM_A`, `OPS_DB.SYSTEM_B`
 
@@ -649,63 +539,33 @@ from relationalai.semantics import Model, Boolean, Date, DateTime, Float, Intege
 
 model = Model("Cross-System Analytics")
 
-# ── Source Tables (multi-schema: 2 domains, 13 tables) ──────────
-class Sources:
-    class ops_db:
-        class system_a:
-            ci_jobs = model.Table("OPS_DB.SYSTEM_A.CI_JOBS")
-            activity = model.Table("OPS_DB.SYSTEM_A.ACTIVITY")
-            work_item = model.Table("OPS_DB.SYSTEM_A.WORK_ITEM")
-            work_item_review = model.Table("OPS_DB.SYSTEM_A.WORK_ITEM_REVIEW")
-            project = model.Table("OPS_DB.SYSTEM_A.PROJECT")
-            team = model.Table("OPS_DB.SYSTEM_A.TEAM")
-            user = model.Table("OPS_DB.SYSTEM_A.USER")
-            workflow = model.Table("OPS_DB.SYSTEM_A.WORKFLOW")
-        class system_b:
-            epic = model.Table("OPS_DB.SYSTEM_B.EPIC")
-            task = model.Table("OPS_DB.SYSTEM_B.TASK")
-            project = model.Table("OPS_DB.SYSTEM_B.PROJECT")
-            iteration = model.Table("OPS_DB.SYSTEM_B.ITERATION")
-            user = model.Table("OPS_DB.SYSTEM_B.USER")
+# --- System B ---
+SystemBUser = model.Concept("SystemBUser", identify_by={"id": String})
+SystemBUser.email = model.Property(f"{SystemBUser} has {String:email}")
 
-# ── Concepts ─────────────────────────────────────────────────────
-# System A domain
-SystemAUser = model.Concept("SystemAUser", identify_by={"id": Integer})
-model.define(SystemAUser.new(id=Sources.ops_db.system_a.user.id))
-
-SystemAProject = model.Concept("SystemAProject", identify_by={"id": Integer})
-model.define(SystemAProject.new(id=Sources.ops_db.system_a.project.id))
-
-SystemAWorkItem = model.Concept("SystemAWorkItem", identify_by={"id": Integer})
-model.define(SystemAWorkItem.new(id=Sources.ops_db.system_a.work_item.id))
-
-SystemAActivity = model.Concept("SystemAActivity", identify_by={"sha": String})
-model.define(SystemAActivity.new(sha=Sources.ops_db.system_a.activity.sha))
-
-# System B domain
 SystemBProject = model.Concept("SystemBProject", identify_by={"id": Integer})
-model.define(SystemBProject.new(id=Sources.ops_db.system_b.project.id))
-
-SystemBTask = model.Concept("SystemBTask", identify_by={"id": Integer})
-model.define(SystemBTask.new(id=Sources.ops_db.system_b.task.id))
 
 SystemBIteration = model.Concept("SystemBIteration", identify_by={"id": Integer})
-model.define(SystemBIteration.new(id=Sources.ops_db.system_b.iteration.id))
+SystemBIteration.start_date = model.Property(f"{SystemBIteration} has {Integer:start_date}")
+SystemBIteration.end_date = model.Property(f"{SystemBIteration} has {Integer:end_date}")
+SystemBIteration.state = model.Property(f"{SystemBIteration} has {String:state}")
 
-SystemBUser = model.Concept("SystemBUser", identify_by={"id": String})
-model.define(SystemBUser.new(id=Sources.ops_db.system_b.user.id))
+SystemBTask = model.Concept("SystemBTask", identify_by={"id": Integer})
+SystemBTask.summary = model.Property(f"{SystemBTask} has {String:summary}")
+SystemBTask.original_estimate = model.Property(f"{SystemBTask} has {Float:original_estimate}")
+SystemBTask.remaining_estimate = model.Property(f"{SystemBTask} has {Float:remaining_estimate}")
+SystemBTask.time_spent = model.Property(f"{SystemBTask} has {Float:time_spent}")
+SystemBTask.assigned_to = model.Property(f"{SystemBTask} assigned to {SystemBUser:assigned_to}")
+SystemBTask.in_iteration = model.Property(f"{SystemBTask} is in {SystemBIteration:in_iteration}")
+SystemBTask.belongs_to_project = model.Property(f"{SystemBTask} belongs to {SystemBProject:belongs_to_project}")
 
-# ── Properties (individual scalar attributes) ────────────────────
-# System A user — each attribute is its own Property
-SystemAUser.login = model.Property(f"{SystemAUser} has {String:login}")
-SystemAUser.name = model.Property(f"{SystemAUser} has {String:name}")
-SystemAUser.company = model.Property(f"{SystemAUser} has {String:company}")
-SystemAUser.location = model.Property(f"{SystemAUser} has {String:location}")
-SystemAUser.created_at = model.Property(f"{SystemAUser} has {Integer:created_at}")
-# Boolean flags → unary Relationship
-SystemAUser.is_site_admin = model.Relationship(f"{SystemAUser} is site admin")
+# --- System A ---
+SystemAActivity = model.Concept("SystemAActivity", identify_by={"sha": String})
+SystemAActivity.message = model.Property(f"{SystemAActivity} has {String:message}")
+SystemAActivity.timestamp = model.Property(f"{SystemAActivity} has {Integer:timestamp}")
+SystemAActivity.author_name = model.Property(f"{SystemAActivity} has {String:author_name}")
 
-# System A project
+SystemAProject = model.Concept("SystemAProject", identify_by={"id": Integer})
 SystemAProject.name = model.Property(f"{SystemAProject} has {String:name}")
 SystemAProject.full_name = model.Property(f"{SystemAProject} has {String:full_name}")
 SystemAProject.description = model.Property(f"{SystemAProject} has {String:description}")
@@ -714,61 +574,75 @@ SystemAProject.fork_count = model.Property(f"{SystemAProject} has {Integer:fork_
 SystemAProject.is_private = model.Relationship(f"{SystemAProject} is private")
 SystemAProject.is_archived = model.Relationship(f"{SystemAProject} is archived")
 
-# System A work item
+SystemAWorkItem = model.Concept("SystemAWorkItem", identify_by={"id": Integer})
+SystemAWorkItem.project = model.Property(f"{SystemAWorkItem} belongs to {SystemAProject:project}")
+SystemAProject.contains_work_item = SystemAWorkItem.project.alt(f"{SystemAProject:project} contains {SystemAWorkItem}")
 SystemAWorkItem.created_at = model.Property(f"{SystemAWorkItem} has {Integer:created_at}")
 SystemAWorkItem.closed_at = model.Property(f"{SystemAWorkItem} has {Integer:closed_at}")
 SystemAWorkItem.head_ref = model.Property(f"{SystemAWorkItem} has {String:head_ref}")
 SystemAWorkItem.base_ref = model.Property(f"{SystemAWorkItem} has {String:base_ref}")
 SystemAWorkItem.is_draft = model.Relationship(f"{SystemAWorkItem} is draft")
+SystemAWorkItem.implements_task = model.Relationship(f"{SystemAWorkItem} implements {SystemBTask}")
+SystemAWorkItem.contains_activity = model.Relationship(f"{SystemAWorkItem} contains {SystemAActivity}")
 
-# System A activity
-SystemAActivity.message = model.Property(f"{SystemAActivity} has {String:message}")
-SystemAActivity.timestamp = model.Property(f"{SystemAActivity} has {Integer:timestamp}")
-SystemAActivity.author_name = model.Property(f"{SystemAActivity} has {String:author_name}")
+SystemAUser = model.Concept("SystemAUser", identify_by={"id": Integer})
+SystemAUser.login = model.Property(f"{SystemAUser} has {String:login}")
+SystemAUser.name = model.Property(f"{SystemAUser} has {String:name}")
+SystemAUser.email = model.Property(f"{SystemAUser} has {String:email}")
+SystemAUser.company = model.Property(f"{SystemAUser} has {String:company}")
+SystemAUser.location = model.Property(f"{SystemAUser} has {String:location}")
+SystemAUser.created_at = model.Property(f"{SystemAUser} has {Integer:created_at}")
+SystemAUser.is_site_admin = model.Relationship(f"{SystemAUser} is site admin")
+# The two systems give users different IDs but share their email addresses.
+SystemAUser.system_b_user_mapping = model.Relationship(f"{SystemAUser} links to {SystemBUser}")
+model.where(SystemAUser.email == SystemBUser.email).define(SystemAUser.system_b_user_mapping(SystemBUser))
+SystemAUser.created_work_item = model.Relationship(f"{SystemAUser} created {SystemAWorkItem}")
 
-# System B task
-SystemBTask.summary = model.Property(f"{SystemBTask} has {String:summary}")
-SystemBTask.original_estimate = model.Property(f"{SystemBTask} has {Float:original_estimate}")
-SystemBTask.remaining_estimate = model.Property(f"{SystemBTask} has {Float:remaining_estimate}")
-SystemBTask.time_spent = model.Property(f"{SystemBTask} has {Float:time_spent}")
+# --- Users ---
+system_a_user = model.Table("OPS_DB.SYSTEM_A.USER")
+model.define(SystemAUser.new(id=system_a_user.id, email=system_a_user.email))
 
-# System B iteration
-SystemBIteration.start_date = model.Property(f"{SystemBIteration} has {Integer:start_date}")
-SystemBIteration.end_date = model.Property(f"{SystemBIteration} has {Integer:end_date}")
-SystemBIteration.state = model.Property(f"{SystemBIteration} has {String:state}")
+system_b_user = model.Table("OPS_DB.SYSTEM_B.USER")
+model.define(SystemBUser.new(id=system_b_user.id, email=system_b_user.email))
 
-# ── Concept-to-concept associations (Property for functional, Relationship for multi-valued) ──
-# Cross-system linking (different identity systems)
-SystemAUser.system_b_user_mapping = model.Property(
-    f"{SystemAUser} links to {SystemBUser:system_b_user_mapping}")
-SystemAWorkItem.implements_task = model.Property(
-    f"{SystemAWorkItem} implements {SystemBTask:implements_task}")
+# --- Projects ---
+system_a_project = model.Table("OPS_DB.SYSTEM_A.PROJECT")
+model.define(SystemAProject.new(id=system_a_project.id))
 
-# Within System A
-SystemAUser.created_work_item = model.Relationship(
-    f"{SystemAUser} created {SystemAWorkItem}")
-SystemAProject.contains_work_item = model.Relationship(
-    f"{SystemAProject} contains {SystemAWorkItem}")
-SystemAWorkItem.contains_activity = model.Relationship(
-    f"{SystemAWorkItem} contains {SystemAActivity}")
+system_b_project = model.Table("OPS_DB.SYSTEM_B.PROJECT")
+model.define(SystemBProject.new(id=system_b_project.id))
 
-# Within System B: hierarchy
-SystemBTask.assigned_to = model.Property(
-    f"{SystemBTask} assigned to {SystemBUser:assigned_to}")
-SystemBTask.in_iteration = model.Property(
-    f"{SystemBTask} assigned to {SystemBIteration:in_iteration}")
-SystemBTask.belongs_to_project = model.Property(
-    f"{SystemBTask} belongs to {SystemBProject:belongs_to_project}")
+# --- Work items ---
+system_a_work_item = model.Table("OPS_DB.SYSTEM_A.WORK_ITEM")
+model.define(SystemAWorkItem.new(
+    id=system_a_work_item.id,
+    project=SystemAProject.lookup(id=system_a_work_item.project_id),
+))
+
+# --- Activity ---
+system_a_activity = model.Table("OPS_DB.SYSTEM_A.ACTIVITY")
+model.define(SystemAActivity.new(sha=system_a_activity.sha))
+
+# --- Tasks ---
+system_b_task = model.Table("OPS_DB.SYSTEM_B.TASK")
+model.define(SystemBTask.new(id=system_b_task.id))
+
+# --- Iterations ---
+system_b_iteration = model.Table("OPS_DB.SYSTEM_B.ITERATION")
+model.define(SystemBIteration.new(id=system_b_iteration.id))
 ```
 
 **Patterns demonstrated:**
+
 - Multi-schema sources: 2 schemas across different organizational domains
-- Many concepts (8+) with simple identity patterns — one concept per source table
+- Eight concepts with a single identifying field each
 - Individual `Property` for each scalar attribute (not bundled)
 - Boolean flags as unary `Relationship` (`is_site_admin`, `is_private`, `is_archived`, `is_draft`)
-- **Cross-system linking**: SystemAUser <-> SystemBUser, SystemAWorkItem -> SystemBTask (bridging identity systems)
+- Users matched across the two systems by a rule comparing their email addresses, as a `Relationship` since two accounts can share an email
+- A work item's project as a `Property`, with `.alt()` for the project's work items
+- A `Relationship` for the tasks a work item implements in the other system
 - Prefixed concept names (SystemA*, SystemB*) to avoid collisions across domains
-- Relationship hierarchy within domains (Task -> Iteration, Task -> Project)
+- Properties for a task's iteration and project
 
 ---
 
@@ -776,7 +650,7 @@ SystemBTask.belongs_to_project = model.Property(
 
 Many source datasets encode pairwise quantities as a long-form `(entity_i, entity_j, value)` table — e.g., a distance or similarity matrix between entities. This example shows the two ways to bind such data and when each is preferred.
 
-**Source:** an `INTERACTION` table with rows `(LEFT_ID, RIGHT_ID, STRENGTH)` referencing `Item.id`.
+**Source:** `DEMO.PUBLIC.INTERACTIONS` contains `LEFT_ID`, `RIGHT_ID` and `STRENGTH`. Both IDs reference items in `DEMO.PUBLIC.ITEMS`.
 
 ### Pattern A: Junction concept with compound identity
 
@@ -787,78 +661,50 @@ from relationalai.semantics import Float, Integer, Model, String
 
 model = Model("Pairwise Demo")
 
-class Sources:
-    class demo:
-        class public:
-            items = model.Table("DEMO.PUBLIC.ITEMS")
-            interactions = model.Table("DEMO.PUBLIC.INTERACTIONS")
-
-src = Sources.demo.public
-
 Item = model.Concept("Item", identify_by={"id": Integer})
 Item.name = model.Property(f"{Item} has {String:name}")
-model.define(
-    i := Item.new(id=src.items.ITEM_ID),
-    i.name(src.items.NAME),
-)
 
-ItemPair = model.Concept(
-    "ItemPair",
-    identify_by={"left_id": Integer, "right_id": Integer},
-)
+ItemPair = model.Concept("ItemPair", identify_by={"left_id": Integer, "right_id": Integer})
 ItemPair.strength = model.Property(f"{ItemPair} has {Float:strength}")
-ItemPair.left = model.Property(
-    f"{ItemPair} has left {Item:left}"
-)
-ItemPair.right = model.Property(
-    f"{ItemPair} has right {Item:right}"
-)
+ItemPair.left = model.Property(f"{ItemPair} has left {Item:left}")
+ItemPair.right = model.Property(f"{ItemPair} has right {Item:right}")
 
-model.define(
-    ip := ItemPair.new(
-        left_id=src.interactions.LEFT_ID,
-        right_id=src.interactions.RIGHT_ID,
-    ),
-    ip.strength(src.interactions.STRENGTH),
-)
+# --- Items ---
+items = model.Table("DEMO.PUBLIC.ITEMS")
+model.define(Item.new(id=items.ITEM_ID, name=items.NAME))
 
-ip_ref = ItemPair.ref()
-item_ref = Item.ref()
-model.define(ip_ref.left(item_ref)).where(
-    ip_ref.lookup(
-        left_id=src.interactions.LEFT_ID,
-        right_id=src.interactions.RIGHT_ID,
-    ),
-    item_ref.lookup(id=src.interactions.LEFT_ID),
-)
-ip_ref = ItemPair.ref()
-item_ref = Item.ref()
-model.define(ip_ref.right(item_ref)).where(
-    ip_ref.lookup(
-        left_id=src.interactions.LEFT_ID,
-        right_id=src.interactions.RIGHT_ID,
-    ),
-    item_ref.lookup(id=src.interactions.RIGHT_ID),
-)
+# --- Item pairs ---
+interactions = model.Table("DEMO.PUBLIC.INTERACTIONS")
+model.define(ItemPair.new(
+    left_id=interactions.LEFT_ID,
+    right_id=interactions.RIGHT_ID,
+    strength=interactions.STRENGTH,
+    left=Item.lookup(id=interactions.LEFT_ID),
+    right=Item.lookup(id=interactions.RIGHT_ID),
+))
 ```
 
 ### Pattern B: Same-type ternary Property
 
-*Alternative to Pattern A — replaces the `ItemPair` junction concept with a single ternary Property on `Item`. Choose one pattern; do not combine.*
-
 Use when pairs carry exactly one numeric value and no additional attributes. More compact; retains full queryability via `Item.ref()` for same-type joins.
 
 ```python
-Item = model.Concept("Item", identify_by={"id": Integer})
-Item.interaction = model.Property(
-    f"{Item} and {Item} have {Float:strength}"
-)
+from relationalai.semantics import Float, Integer, Model, String
 
-Other = Item.ref()
-model.where(
-    Item.id == src.interactions.LEFT_ID,
-    Other.id == src.interactions.RIGHT_ID,
-).define(Item.interaction(Other, src.interactions.STRENGTH))
+model = Model("Pairwise Demo")
+
+Item = model.Concept("Item", identify_by={"id": Integer})
+Item.name = model.Property(f"{Item} has {String:name}")
+Item.interaction = model.Property(f"{Item:left} and {Item:right} have {Float:strength}")
+
+# --- Items ---
+items = model.Table("DEMO.PUBLIC.ITEMS")
+model.define(Item.new(id=items.ITEM_ID, name=items.NAME))
+
+# --- Interactions ---
+interactions = model.Table("DEMO.PUBLIC.INTERACTIONS")
+model.define(Item.lookup(id=interactions.LEFT_ID).interaction(
+    Item.lookup(id=interactions.RIGHT_ID), interactions.STRENGTH))
 ```
 
 ### Choosing between them
@@ -869,13 +715,13 @@ model.where(
 | Pair has exactly one numeric value | Either works | Preferred — more compact |
 | Need explicit named Relationships to both endpoints | Direct | Via `.ref()` |
 | Pair feeds a Graph reasoner's `edge_concept` | Required | Not applicable |
-| Pair is symmetric and source lists both `(i,j)` and `(j,i)` | Add `left_id < right_id` filter during binding | Add `Item.id < Other.id` filter during binding |
+| Pair is symmetric and source lists both `(i,j)` and `(j,i)` | Add `left_id < right_id` filter during binding | Add `.where(interactions.LEFT_ID < interactions.RIGHT_ID)` to the binding |
 
 **Patterns demonstrated:**
+
 - Compound identity for pair-keyed entities
 - Same-type ternary `Property` for single-value pairwise data
-- Role-named Relationships (left/right, from/to, src/dst) to make traversal directions explicit
-- Symmetry handling via ordered-pair filter during binding
+- Role-named properties for the left and right items
 
 **Related guidance:** see [SKILL.md](../SKILL.md) § Model Gap Identification (same-type multiarity detection) for the corresponding design-principle discussion.
 
@@ -885,24 +731,23 @@ model.where(
 
 Shared Snowflake databases are often imported under different account-local names (e.g., a publisher's share appears as `SHARED_A` on one consumer and `SHARED_B` on another). Ontologies that hardcode `DATABASE.SCHEMA.TABLE` in every `model.Table()` call break when the local alias differs from the publisher's.
 
-**Pattern:** hoist the database (and optionally schema) to top-of-file constants. Retargeting is a one-line change.
+Set the database and schema names once beside the source tables. To use a different local alias, change `DATABASE`.
 
 ```python
 from relationalai.semantics import Model
 
-DB = "PUBLISHER_NAME"     # override if imported under a different alias
-SCHEMA = "RAW"
-
 model = Model("my_domain")
 
-class Sources:
-    class src:
-        entity_a = model.Table(f"{DB}.{SCHEMA}.ENTITY_A")
-        entity_b = model.Table(f"{DB}.{SCHEMA}.ENTITY_B")
+DATABASE = "PUBLISHER_NAME"
+SCHEMA = "RAW"
+
+entity_a = model.Table(f"{DATABASE}.{SCHEMA}.ENTITY_A")
+entity_b = model.Table(f"{DATABASE}.{SCHEMA}.ENTITY_B")
 ```
 
 Applies equally to env-split retargeting (`DEV` vs `PROD`). When the DB name varies per deployment, parameterize via an environment variable or `raiconfig` value.
 
 **Patterns demonstrated:**
-- DB-as-constant for portable ontologies
-- Sources class with f-string path interpolation
+
+- One database constant shared by both table paths
+- Schema and table names composed with f-strings

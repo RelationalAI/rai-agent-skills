@@ -17,7 +17,7 @@
 
 ## Constraint Patterns
 
-Beyond the FD enforcement provided by Property and the subtype exclusion via `extends`, RAI models benefit from explicit constraint declarations. Each constraint below should be considered as an active design decision during steps 3-5 of the design sequence. Constraints are implemented as derived properties, business rules, or validation checks in the computed layer.
+Beyond the FD enforcement provided by Property and the subtype exclusion via `extends`, RAI models benefit from explicit constraint declarations. Each constraint below should be considered as an active design decision during steps 3-5 of the design sequence. Constraints are implemented as derived properties and business rules (a flag's defining condition beside its declaration, other rules in the concept's definitions module), or as validation queries in the checks file (`<domain>_checks.py`).
 
 ### Data proposes, the user asserts
 
@@ -155,14 +155,11 @@ Patient.takes = model.Relationship(f"{Patient} takes {Drug}")
 Patient.allergic_to = model.Relationship(f"{Patient} allergic to {Drug}")
 
 # Validate exclusion: flag violations
-Patient.unsafe_prescription = model.Relationship(
-    f"{Patient} unsafely prescribed {Drug:drug}"
-)
-drug = Drug.ref()
+Patient.unsafe_prescription = model.Relationship(f"{Patient} unsafely prescribed {Drug:drug}")
 model.where(
-    Patient.takes(drug),
-    Patient.allergic_to(drug)
-).define(Patient.unsafe_prescription(drug))
+    Patient.takes(Drug),
+    Patient.allergic_to(Drug)
+).define(Patient.unsafe_prescription(Drug))
 
 # To enforce as a solver constraint, see `rai-prescriptive-problem`
 ```
@@ -251,7 +248,7 @@ model.where(
 | **Enumeration** | Status in {'Open', 'Closed', 'Pending'} | Enumeration concept with closed entity set |
 | **Range** | Age in [0, 150] | Validation rule with min/max check |
 | **Role-specific range** | Employment age in [16, 100] | Validation rule on the specific property context |
-| **Pattern** | Email matches `*@*.*` | String validation in computed layer |
+| **Pattern** | Email matches `*@*.*` | String validation query in the checks file |
 
 **Decision rule:** Use enumeration concepts for categorical values with a closed, named set. Use range validation rules for numeric bounds. Apply role-specific constraints when the same base type has different valid ranges in different contexts.
 
@@ -275,12 +272,11 @@ For every self-referential Relationship, ask which of these constraints hold:
 
 ```python
 # Task dependency: irreflexive + acyclic (forms a DAG)
-Task.depends_on = model.Relationship(f"{Task} depends on {Task}")
+Task.depends_on = model.Relationship(f"{Task:dependent} depends on {Task:prerequisite}")
 
 # Validate irreflexivity (no self-dependencies)
-task1 = Task.ref()
 Task.self_dependency = model.Relationship(f"{Task} has self-dependency")
-model.where(Task.depends_on(task1), Task == task1).define(Task.self_dependency())
+model.where(Task.depends_on(Task)).define(Task.self_dependency())
 
 # Validate acyclicity: use graph analysis (see rai-graph-analysis)
 # Build a directed graph from depends_on and check for cycles
@@ -294,7 +290,7 @@ Part.contains = model.Relationship(f"{Part} contains {Part}")
 # If you need "all descendants," compute transitive closure via graph reachability
 ```
 
-**Symmetric relationships need a storage decision.** Source data may list a mutual pair once, twice, or inconsistently. Pick one convention and validate it: store each pair once with an ordered-pair filter during binding (`Item.id < other.id` — see the pairwise matrix example in [build-examples.md](build-examples.md)), or store both directions and flag pairs missing their reciprocal:
+**Symmetric relationships need a storage decision.** Source data may list a mutual pair once, twice, or inconsistently. Pick one convention and validate it: when the source lists both orientations of every pair, store each pair once with an ordered-pair filter during binding (`.where(TABLE.LEFT_ID < TABLE.RIGHT_ID)` on the binding, or `<=` to keep self-pairs — see the pairwise matrix example in [build-examples.md](build-examples.md)), or store both directions and flag pairs missing their reciprocal:
 
 ```python
 # Both-directions convention: flag one-directional edges
@@ -319,11 +315,10 @@ Team.members = model.Relationship(f"{Team} has member {Employee}")
 
 # Validate frequency constraint
 Team.member_count = model.Property(f"{Team} has {Integer:member_count}")
-model.define(Team.member_count(aggs.count(Employee).per(Team)))
+model.define(Team.member_count(aggs.count(Employee).per(Team).where(Team.members(Employee))))
 
 Team.invalid_size = model.Relationship(f"{Team} has invalid size")
-count_ref = Integer.ref()
-model.where(Team.member_count(count_ref), count_ref != 3).define(Team.invalid_size())
+model.where(model.not_(Team.member_count(3))).define(Team.invalid_size())
 
 # To enforce as a solver constraint, see `rai-prescriptive-problem`
 ```
@@ -332,12 +327,12 @@ model.where(Team.member_count(count_ref), count_ref != 3).define(Team.invalid_si
 
 ```python
 # Business rule: a student may enroll in the same course at most twice (retakes)
-student_ref, course_ref = Student.ref(), Course.ref()
+Enrollment = model.Concept("Enrollment", identify_by={"student": Student, "course": Course, "term": String})
 Student.over_enrolled = model.Relationship(f"{Student} over-enrolled in {Course:course}")
 model.where(
-    Enrollment.student(student_ref), Enrollment.course(course_ref),
-    aggs.count(Enrollment).per(student_ref, course_ref) > 2
-).define(Student.over_enrolled(course_ref))
+    Enrollment.student(Student), Enrollment.course(Course),
+    aggs.count(Enrollment).per(Student, Course) > 2
+).define(Student.over_enrolled(Course))
 ```
 
 **Common patterns:**
@@ -373,6 +368,8 @@ df = model.select(aggs.count(ActiveConfiguration).alias("n")).to_df()
 
 **Decision rule:** Reach for a cardinality constraint when the business rule counts the population itself ("only one...", "no more than N... in total"). If the rule counts occurrences per entity or per entity combination, use a frequency constraint instead. Run cardinality checks in the validation layer (Step 7 queries or scheduled data-quality checks); to enforce a bound inside an optimization, see `rai-prescriptive-problem`.
 
+### Value-comparison constraints
+
 A value-comparison constraint enforces an ordering between two properties on the same entity or related entities. "Project end date must be after start date."
 
 **How to apply:**
@@ -392,15 +389,12 @@ model.where(
 ).define(Project.invalid_dates())
 
 # Cross-entity comparison: shipment departs after order is placed
-Shipment.departs_before_order = model.Relationship(
-    f"{Shipment} departs before order was placed"
-)
+Shipment.departs_before_order = model.Relationship(f"{Shipment} departs before order was placed")
 ship_date, order_date = Date.ref(), Date.ref()
-order = Order.ref()
 model.where(
     Shipment.departure_date(ship_date),
-    Shipment.order(order),
-    order.order_date(order_date),
+    Shipment.order(Order),
+    Order.order_date(order_date),
     ship_date < order_date
 ).define(Shipment.departs_before_order())
 ```

@@ -73,7 +73,7 @@ model.require(x_weight <= fast_cap * y_bin_fast).where(
 
 ### Name the constraint's rows in its `where`
 
-A constraint holds on every row of its `where`, as PyRel's `require` does. The entity a constraint is stated for, and each `.per()` group, must therefore be named in the `where`. Releases after 2.0.0 refuse a name only the `require` clause uses when the constraint reaches `satisfy` (`This constraint has one instance per ..., but its where clause does not bind ...`, or `... does not name ...` for a `.per()` group); earlier ones accept it.
+A constraint holds on every row of its `where`, as PyRel's `require` does. The entity a constraint is stated for, and each `.per()` group, must therefore be named in the `where`. PyRel refuses a name only the `require` clause uses when the constraint reaches `satisfy` (`This constraint has one instance per ..., but its where clause does not bind ...`, or `... does not name ...` for a `.per()` group).
 
 ```python
 # An entity: say which rows (not model.require(intake >= Nutrient.min))
@@ -100,9 +100,8 @@ model.where(Ni := Node, Nj := Node.ref(), Ni.v(Edge.i), Nj.v(Edge.j), node_count
 - A `require` over one value, such as `model.require(sum(X.v) <= c)`, needs no `where`.
 - A `keyed_by` value must come from the `where` as well.
 - A ref the `where` binds also filters the aggregates that read it: `model.where(Lane.active, ...)` narrows `sum(Lane.flow)` to active lanes. Use a separate `.ref()` in the `where` when it should not.
-- A `where` row the check has no value for (an entity with no `cap`, a group with no members, a row outside a scoped variable's `where=[...]`) is dropped by releases through 2.0.0, which leaves the entity unconstrained, and exported by later ones as an always-false constraint, which makes the problem infeasible. Either way, give the row a value (`sum(...) | 0` for an empty sum) or narrow the `where` to the rows the constraint applies to; a constraint on a scoped variable repeats its scope (`model.where(Lane.active)`).
+- A `where` row the check has no value for (an entity with no `cap`, a group with no members, a row outside a scoped variable's `where=[...]`) cannot hold, so the problem is infeasible. Give the row a value (`sum(...) | 0` for an empty sum, or `sum(...).or_(0)`) or narrow the `where` to the rows the constraint applies to; a constraint on a scoped variable repeats its scope (`model.where(Lane.active)`).
 - Narrow only past rows the constraint does not apply to, like a cap with no members or a flow source with nothing to conserve: narrowing past a requirement silently drops it.
-- Releases through 2.0.0 accept a group total's `| 0` only beside a value that varies over every group key (`<= Group.cap`); beside a constant or only another default they raise `A multi-row match ...`. Leave it off there and check before solving that every group a requirement covers has members, since a row with no value is dropped.
 - On MiniZinc, a solver service before MiniZinc.jl 0.3.20 reports `OTHER_ERROR` for any row with no variables, whether always false or the `0 <= cap` a `| 0` gives.
 
 ### Forcing constraints
@@ -296,7 +295,7 @@ cap = problem.satisfy(
 Rules of the declaration:
 
 - **The keys must uniquely determine the constraint instance** (1:1). A key set that doesn't — a family wider than its key, or two conjuncts of a single `require(A, B)` sharing the same keys — forces two constraint expressions onto one identity and **raises at solve** (an `FDError`: the relationship violates functional dependency guarantees). Add the missing key, or split a multi-conjunct `require` into one `satisfy` per conjunct.
-- **Every key must come from the constraint's `where`** (name the entity there, as in `model.where(Resource)` above): a `keyed_by` value the `where` does not bind is refused by releases after 2.0.0, since a `where` row with no such value would get no constraint.
+- **Every key must come from the constraint's `where`** (name the entity there, as in `model.where(Resource)` above): a `keyed_by` value the `where` does not bind is refused, since a `where` row with no such value would get no constraint.
 - **A constraint grounded over several entities takes several keys** — `keyed_by={"worker": Worker, "shift": Shift}` — and exposes one back-pointer per key.
 - **A key need not be an entity.** A value reference such as an identifier — `keyed_by={"i": X.i}` — keys by that scalar (`con.i`), the natural form when the grounding domain is a bare index with no richer entity to join to. A bare primitive type (`Integer`) is rejected — it carries no per-instance value.
 - **Key names** must be valid identifiers and must not clash with the constraint's managed properties, compared case-insensitively: `basis_status`, `display_string`, `id`, `in_conflict`, `name`, `root`, `shadow_price`, `type`. The raised `ValueError` lists the full set, so read that rather than this line if they diverge.
@@ -333,7 +332,7 @@ problem.satisfy(model.require(x_qty_mode == ResourceGroup.inv_start * y_bin_mode
 A declared `model.Relationship()` without a corresponding `model.define()` rule has NO DATA at solve time. The relationship exists in the schema but has zero bindings.
 
 **Symptoms:**
-- In a constraint's `where`, the unwired relationship matches nothing, so the constraint has no rows. Read only in the `require` clause (a sum over it), it leaves the `where` rows without a value: releases through 2.0.0 drop them, later ones export them as always false, so the problem is infeasible.
+- In a constraint's `where`, the unwired relationship matches nothing, so the constraint has no rows. Read only in the `require` clause (a sum over it), it leaves the `where` rows without a value, so they cannot hold and the problem is infeasible.
 - `.per(Concept)` aggregations return nothing.
 - The solver returns OPTIMAL with a vacuous objective (typically zero on minimize), masking the absent constraint.
 
@@ -505,7 +504,7 @@ When grouping a sum on an extended (cross-product) concept by one of its base co
 
 # WRONG: .per(A) — constraints are mis-scoped. The inner sum does NOT filter to AB rows
 # where AB.a == A; it sums all AB globally and replicates that constraint once per A entity.
-# Releases after 2.0.0 refuse this bare form, but naming A is not the fix:
+# PyRel refuses this bare form, but naming A is not the fix:
 # model.where(A).require(sum(AB.x_active).per(A) == 1) is accepted, with these same rows.
 model.require(sum(AB.x_active).per(A) == 1)
 # Generates: sum(all_AB) == 1, sum(all_AB) == 1   (one per A — wrong)
@@ -518,7 +517,7 @@ model.where(AB.a).require(sum(AB.x_active).per(AB.a) == 1)
 
 Once the `where` names the group, the failure is silent — solver returns OPTIMAL with the wrong feasibility region. Verify with `problem.display()` that per-group constraints have the expected disaggregated sums.
 
-Per-group constraints also have no value for entities whose bound property is unpopulated (a related but distinct mode — the `.per()` scope is correct, the *data* is sparse): releases through 2.0.0 drop those rows, later ones export an always-false row. Check that every entity has its values before solving: [pre-solve-validation.md](pre-solve-validation.md) > Cardinality checks.
+Per-group constraints also have no value for entities whose bound property is unpopulated (a related but distinct mode — the `.per()` scope is correct, the *data* is sparse): those rows cannot hold, so the problem is infeasible. Check that every entity has its values before solving: [pre-solve-validation.md](pre-solve-validation.md) > Cardinality checks.
 
 **Rule 6: Access data properties on extended concepts via relationship traversal**
 Extended/cross-product concepts only have their own declared properties (relationships + decision variables). To access data properties from the base concept they reference, traverse the relationship.

@@ -33,7 +33,7 @@ Graph construction maps ontology structure to a `Graph` instance. The question d
 
 ```python
 # Business → Business via ships_to
-graph = Graph(model, directed=True, weighted=False, node_concept=Business)
+graph = Graph(model, directed=True, weighted=False, node_concept=Business, name="business_flow")
 
 b1, b2 = Business.ref(), Business.ref()
 model.where(b1.ships_to(b2)).define(
@@ -45,7 +45,7 @@ model.where(b1.ships_to(b2)).define(
 
 ```python
 # Supplier → Manufacturer (directed supply relationship)
-graph = Graph(model, directed=True, weighted=False)
+graph = Graph(model, directed=True, weighted=False, name="supply_chain")
 
 s, m = Supplier.ref(), Manufacturer.ref()
 model.where(s.supplies(m)).define(
@@ -57,7 +57,7 @@ model.where(s.supplies(m)).define(
 
 ```python
 # Business → Business with shipment volume as weight
-graph = Graph(model, directed=True, weighted=True, node_concept=Business, aggregator="sum")
+graph = Graph(model, directed=True, weighted=True, node_concept=Business, aggregator="sum", name="shipment_volume")
 
 b1, b2 = Business.ref(), Business.ref()
 model.where(b1.ships_to(b2)).define(
@@ -73,7 +73,7 @@ model.where(b1.ships_to(b2)).define(
 
 ```python
 # Sites connected via Operations
-graph = Graph(model, directed=False, weighted=True, node_concept=Site, aggregator="sum")
+graph = Graph(model, directed=False, weighted=True, node_concept=Site, aggregator="sum", name="site_net")
 
 op = Operation.ref()
 site1, site2 = Site.ref(), Site.ref()
@@ -112,7 +112,7 @@ model.where(xfer.from_warehouse(w1 := Warehouse.ref()), xfer.to_warehouse(w2 := 
 
 ```python
 # Customers connected by shared product purchases
-graph = Graph(model, directed=False, weighted=True, node_concept=Customer, aggregator="sum")
+graph = Graph(model, directed=False, weighted=True, node_concept=Customer, aggregator="sum", name="co_purchase")
 
 left_order, right_order = Order.ref(), Order.ref()
 model.where(
@@ -160,7 +160,7 @@ model.where(
 
 ```python
 # Category tree
-graph = Graph(model, directed=True, weighted=False, node_concept=Category)
+graph = Graph(model, directed=True, weighted=False, node_concept=Category, name="category_tree")
 
 parent, child = Category.ref(), Category.ref()
 model.where(child.parent(parent)).define(
@@ -174,7 +174,7 @@ model.where(child.parent(parent)).define(
 
 ```python
 # Division → Department → Team (three concepts)
-org_graph = Graph(model, directed=True, weighted=False)
+org_graph = Graph(model, directed=True, weighted=False, name="org_chart")
 
 model.where(Department.division(div := Division.ref())).define(
     graph.Edge.new(src=div, dst=Department)
@@ -192,7 +192,7 @@ model.where(Team.department(dept := Department.ref())).define(
 
 ```python
 # Component → Component (BOM structure)
-graph = Graph(model, directed=True, weighted=False, node_concept=Component)
+graph = Graph(model, directed=True, weighted=False, node_concept=Component, name="bom")
 
 parent, child = Component.ref(), Component.ref()
 model.where(parent.subcomponent(child)).define(
@@ -222,6 +222,7 @@ graph = Graph(
     edge_src_relationship=Transaction.payer,
     edge_dst_relationship=Transaction.payee,
     edge_weight_relationship=Transaction.amount,  # Required when weighted=True
+    name="transactions",
 )
 # Every Transaction instance automatically becomes an edge — no Edge.new() needed
 ```
@@ -232,13 +233,12 @@ graph = Graph(
 - Must pass `node_concept` when using `edge_concept`
 - Must pass all three: `edge_concept`, `edge_src_relationship`, `edge_dst_relationship`
 - Add `edge_weight_relationship` when `weighted=True`
-- **Weights must be floats** — use `floats.float()` to cast from Integer/Number types
+- **Weights must be `Float`**: an Integer weight raises `ValueError` and an inline `floats.float(...)` raises `TypeError`, so declare the weight as a `Float` property, or build the graph from `Edge.new()` edges without `edge_concept` and cast it there
 
-**You can still add additional edges** with `Edge.new()` alongside `edge_concept`:
+**To add an edge, add an instance of the edge concept.** Here `graph.Edge` is `Transaction` itself, so `graph.Edge.new(src=..., dst=...)` raises `[Missing identity]`; create the instance with `Transaction`'s own fields:
 
 ```python
-# Additional edges beyond what edge_concept provides
-model.define(graph.Edge.new(src=account1, dst=account2))
+model.define(Transaction.new(id=txn_id, payer=account1, payee=account2, amount=amount))
 ```
 
 ---
@@ -251,7 +251,7 @@ Build graphs from subsets of the ontology by adding conditions to edge definitio
 
 ```python
 # Only include operations above a threshold
-graph = Graph(model, directed=False, weighted=True, node_concept=Site, aggregator="sum")
+graph = Graph(model, directed=False, weighted=True, node_concept=Site, aggregator="sum", name="site_net")
 
 op = Operation.ref()
 model.where(
@@ -319,15 +319,15 @@ A single model can support multiple independent graph analyses. Each `Graph()` i
 
 ```python
 # Graph 1: Directed business dependency (for PageRank, reachability)
-business_graph = Graph(model, directed=True, node_concept=Business)
+business_graph = Graph(model, directed=True, weighted=False, node_concept=Business, name="business_flow")
 # ... define business edges
 
 # Graph 2: Undirected site infrastructure (for centrality, community)
-site_graph = Graph(model, directed=False, weighted=True, node_concept=Site, aggregator="sum")
+site_graph = Graph(model, directed=False, weighted=True, node_concept=Site, aggregator="sum", name="site_net")
 # ... define site edges
 
 # Graph 3: Customer co-purchase (for community detection)
-customer_graph = Graph(model, directed=False, weighted=True, node_concept=Customer, aggregator="sum")
+customer_graph = Graph(model, directed=False, weighted=True, node_concept=Customer, aggregator="sum", name="co_purchase")
 # ... define co-purchase edges
 
 # Each graph's algorithms run independently

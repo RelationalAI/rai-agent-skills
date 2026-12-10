@@ -35,7 +35,7 @@ Zero test and forcing patterns: [constraint-formulation.md](constraint-formulati
 
 ### Multi-objective handling
 
-Only one `problem.minimize()` or `problem.maximize()` per problem (after 2.0.0, a second call raises). For multiple goals:
+Only one `problem.minimize()` or `problem.maximize()` per problem (a second call raises). For multiple goals:
 
 | Approach | Description | When to Use |
 |----------|-------------|-------------|
@@ -77,7 +77,7 @@ problem.minimize(risk)
 
 ### Multi-component objectives with addition
 
-Aggregate each component separately, then add the totals, not `sum(model.union(...))`: a union counts equal decision values once in PyRel while the solver counts every term. Default each potentially empty total with `| 0.0` (`| 0` in an `Integer` problem); one missing total leaves the objective with no value, and `solve()` raises (releases through 2.0.0 drop the objective).
+Aggregate each component separately, then add the totals, not `sum(model.union(...))`: a union counts equal decision values once in PyRel while the solver counts every term. Default each potentially empty total with `| 0.0` (`| 0` in an `Integer` problem); one missing total leaves the objective with no value, and `solve()` raises.
 
 ```python
 total_inv_cost = inv_cost * sum(ResourceGroup, t, x_inv).where(

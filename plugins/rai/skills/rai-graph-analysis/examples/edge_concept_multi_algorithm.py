@@ -79,6 +79,7 @@ graph = Graph(
     edge_src_relationship=Connection.from_facility,
     edge_dst_relationship=Connection.to_facility,
     edge_weight_relationship=Connection.flow_weight,
+    name="facility_flow",
 )
 
 # --- Run algorithms ---

@@ -34,7 +34,7 @@ Customer = model.Concept("Customer", identify_by={"id": CustomerID})
 Product = model.Concept("Product", identify_by={"id": ProductID})
 
 # CustomerID and ProductID are both String underneath, but this join is rejected:
-model.where(Customer.code == Product.code)   # [TypeMismatch] Expected 'CustomerID', got 'ProductID'
+model.where(Customer.id == Product.id)   # [TypeMismatch] Expected 'CustomerID', got 'ProductID'
 ```
 
 The same guard protects **units**. Give each unit its own value type and the compiler blocks
@@ -67,7 +67,7 @@ OrderTimestamp = model.Concept("OrderTimestamp", extends=[DateTime])
 Customer.name = model.Property(f"{Customer} has name {CustomerName}")
 
 # Wrap computed values in the value type when defining
-model.define(Product.cost(ProductCost(aggs.sum(SupplyItem.cost).per(Product))))
+model.define(Product.cost(ProductCost(aggs.sum(SupplyItem.cost).per(Product).where(SupplyItem.product(Product)))))
 ```
 
 **Naming convention:** `{ConceptName}{AttributeName}` (e.g., `CustomerName`, `ProductPrice`, `OrderTotal`); for units, name the value type after the unit itself (`USD`, `kg`).
@@ -88,10 +88,7 @@ ProductID = model.Concept("ProductID", extends=[String])
 Product = model.Concept("Product", identify_by={"id": ProductID})
 
 # Compound identity (composite key)
-LineItem = model.Concept("LineItem", identify_by={
-    "order_id": OrderId,
-    "line_number": Integer,
-})
+LineItem = model.Concept("LineItem", identify_by={"order_id": OrderId, "line_number": Integer})
 
 # No identify_by (identity set via Property + .new())
 _Site = Concept("Site")
@@ -218,12 +215,8 @@ Site.max_throughput = model.Property(f"{Site} has {Float:max_throughput}")
 When grouping related fields under one Relationship:
 
 ```python
-Site.location_details = model.Relationship(
-    f"{Site} is in {String:city}, {String:region}, {String:country}"
-)
-Site.capacity_info = model.Relationship(
-    f"{Site} has {Float:capacity} capacity and {Float:max_throughput} throughput"
-)
+Site.location_details = model.Relationship(f"{Site} is in {String:city}, {String:region}, {String:country}")
+Site.capacity_info = model.Relationship(f"{Site} has {Float:capacity} capacity and {Float:max_throughput} throughput")
 ```
 
 Both patterns are valid. Individual Properties give FD enforcement per attribute. Multi-field Relationships are more concise and self-documenting but lose per-field uniqueness guarantees.
@@ -232,7 +225,7 @@ Both patterns are valid. Individual Properties give FD enforcement per attribute
 
 **Guidelines:**
 - Each property group should ideally draw from the same source table
-- If topically related columns span multiple tables, create separate groups per source and document the join path in comments
+- If topically related columns span multiple tables, keep the concept's declarations together and put the join with the definitions that read those tables
 - If a "property group" starts developing its own identity (shared across parent entities, referenced independently), it should be promoted to a concept (see Concept Orthogonality in SKILL.md)
 
 ---
@@ -266,10 +259,12 @@ When the same concept type appears multiple times in a relationship, use named r
 
 ```python
 # WRONG: ambiguous
-Transfer.parties = model.Relationship(f"{Person} pays {Person}")
+Transfer.parties = model.Relationship(f"{Transfer} from {Person} to {Person}")
+```
 
+```python
 # RIGHT: named roles
-Transfer.parties = model.Relationship(f"{Person:payer} pays {Person:payee}")
+Transfer.parties = model.Relationship(f"{Transfer} from {Person:payer} to {Person:payee}")
 Transfer.parties["payer"].name   # access specific role
 ```
 
@@ -277,16 +272,11 @@ Transfer.parties["payer"].name   # access specific role
 
 ## Same-Type Instance References
 
-Use `.ref()` to create a second reference to the same concept type, for relating two independent instances (dependencies, comparisons, hierarchies):
+Load a link between two instances of one concept with two lookups. Use `.ref()` in a rule that relates two instances the data does not pair, such as a comparison (`other = Task.ref()`, then `Task.start < other.start`).
 
 ```python
-Task.depends_on = model.Relationship(f"{Task} depends on {Task}")
-
-task2 = Task.ref()
-model.where(
-    Task.id == deps_data.task_id,
-    task2.id == deps_data.depends_on_id
-).define(Task.depends_on(task2))
+Task.depends_on = model.Relationship(f"{Task:dependent} depends on {Task:prerequisite}")
+model.define(Task.lookup(id=deps_data.task_id).depends_on(Task.lookup(id=deps_data.depends_on_id)))
 ```
 
 ---

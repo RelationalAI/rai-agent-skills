@@ -3,7 +3,7 @@
   - [Enumeration concepts for categorical data](#enumeration-concepts-for-categorical-data)
   - [Enumeration concepts without a lookup table](#enumeration-concepts-without-a-lookup-table)
   - [Entity subtyping for derived classifications](#entity-subtyping-for-derived-classifications)
-  - [Computed categorization with typed sub-concepts](#computed-categorization-with-typed-sub-concepts)
+  - [Computed categorization with a segment concept](#computed-categorization-with-a-segment-concept)
   - [Decision rule: enumeration vs. subtyping](#decision-rule-enumeration-vs-subtyping)
   - [Subtype constraint completeness](#subtype-constraint-completeness)
   - [Subtyping vs. subset constraint trade-off](#subtyping-vs-subset-constraint-trade-off)
@@ -30,14 +30,12 @@ Use for categorical values (status codes, types, categories) instead of raw stri
 
 ```python
 LifecycleID = model.Concept("LifecycleID", extends=[String])
-Lifecycle = model.Concept("Lifecycle")
-Lifecycle.id = model.Property(f"{Lifecycle} has {LifecycleID:id}")
+Lifecycle = model.Concept("Lifecycle", identify_by={"id": LifecycleID})
 Lifecycle.name = model.Property(f"{Lifecycle} has {String:name}")
 Lifecycle.sort_order = model.Property(f"{Lifecycle} has {Integer:sort_order}")
+Component.lifecycle = model.Property(f"{Component} has lifecycle {Lifecycle:lifecycle}")
 
 model.define(Lifecycle.new(model.data(lifecycle_df).to_schema()))
-
-Component.lifecycle = model.Property(f"{Component} has lifecycle {Lifecycle:lifecycle}")
 ```
 
 **Benefits:** Type safety, referential integrity, extensibility (enumerations can have their own properties), and cleaner queries.
@@ -73,13 +71,11 @@ Most categorical values in warehouse data have no table of their own: the value 
 # CATEGORY appears on ITEMS and on TARGETS; TARGETS also repeats CATEGORY_GROUP.
 Category = model.Concept("Category", identify_by={"code": String})
 Category.group = model.Property(f"{Category} belongs to {String:group}")
-model.define(Category.new(code=items.CATEGORY))
-model.define(Category.new(code=targets.CATEGORY, group=targets.CATEGORY_GROUP))
-
 Item.category = model.Property(f"{Item} is in {Category:category}")
 Target.category = model.Property(f"{Target} applies to {Category:category}")
-model.define(Item.lookup(id=items.ITEM_ID).category(Category.lookup(code=items.CATEGORY)))
-model.define(Target.lookup(id=targets.TARGET_ID).category(Category.lookup(code=targets.CATEGORY)))
+
+model.define(Item.new(id=items.ITEM_ID, category=Category.new(code=items.CATEGORY)))
+model.define(Target.new(id=targets.TARGET_ID, category=Category.new(code=targets.CATEGORY, group=targets.CATEGORY_GROUP)))
 ```
 
 A code + description pair follows the same shape: identify the concept by the code and bind the description as its property from the table that carries both. Tables that carry only the code link to the same concept, and can then read the description through it.
@@ -99,30 +95,21 @@ model.define(UncompletedTask(Task)).where(Task.status != "done")
 model.where(UncompletedTask(task), task.affects(Component))
 ```
 
-### Computed categorization with typed sub-concepts
+### Computed categorization with a segment concept
 
-When deriving entity categories from computed properties, use typed sub-concepts rather than string-based segmentation:
+When entity categories are derived from computed properties and the categories carry attributes of their own, make each category a member of one segment concept rather than a string, and assign it through a functional property with mutually exclusive thresholds:
 
 ```python
-# Define segment hierarchy
-CustomerValueSegment = model.Concept("CustomerValueSegment")
-ValueSegmentVIP = model.Concept("ValueSegmentVIP", extends=[CustomerValueSegment])
-ValueSegmentHigh = model.Concept("ValueSegmentHigh", extends=[CustomerValueSegment])
-ValueSegmentMedium = model.Concept("ValueSegmentMedium", extends=[CustomerValueSegment])
-ValueSegmentLow = model.Concept("ValueSegmentLow", extends=[CustomerValueSegment])
+CustomerValueSegment = model.Concept("CustomerValueSegment", identify_by={"name": String})
+CustomerValueSegment.discount_rate = model.Property(f"{CustomerValueSegment} has {Float:discount_rate}")
+Customer.value_segment = model.Property(f"{Customer} is in {CustomerValueSegment:value_segment}")
 
-# Create named instances
-CustomerValueSegmentName = model.Concept("CustomerValueSegmentName", extends=[String])
-model.define(ValueSegmentVIP.new(name=CustomerValueSegmentName("VIP")))
-model.define(ValueSegmentHigh.new(name=CustomerValueSegmentName("High")))
-
-# Assign based on computed score thresholds
-Customer.value_segment = model.Relationship(f"{Customer} has value segment {CustomerValueSegment}")
-model.where(Customer.customer_value_score >= 300).define(Customer.value_segment(ValueSegmentVIP))
-model.where(Customer.customer_value_score >= 150).define(Customer.value_segment(ValueSegmentHigh))
+model.define(CustomerValueSegment.new(name="VIP", discount_rate=0.10), CustomerValueSegment.new(name="High", discount_rate=0.05))
+model.where(Customer.value_score >= 300).define(Customer.value_segment(CustomerValueSegment.lookup(name="VIP")))
+model.where(Customer.value_score >= 150, Customer.value_score < 300).define(Customer.value_segment(CustomerValueSegment.lookup(name="High")))
 ```
 
-**Why typed sub-concepts over strings?** Type safety (no typos in string comparisons), extensibility (segments can have their own properties like `discount_rate`), efficient filtering (`where(Customer.value_segment(ValueSegmentVIP))` vs `where(Customer.segment == "VIP")`).
+**Why a segment concept over strings?** The segments exist in the model even before any customer falls in one, they carry their own properties (`discount_rate`), and queries filter and group by the concept (`where(Customer.value_segment(CustomerValueSegment), CustomerValueSegment.discount_rate > 0)`) instead of matching text (`where(Customer.segment == "VIP")`). When the category only filters customers and carries nothing of its own, use a subtype of `Customer` defined by the condition instead ([Entity subtyping](#entity-subtyping-for-derived-classifications)).
 
 ### Decision rule: enumeration vs. subtyping
 
@@ -132,7 +119,7 @@ model.where(Customer.customer_value_score >= 150).define(Customer.value_segment(
 | Categorical values shared across tables, grouped or filtered on, or with a code + description pair — no lookup table | Enumeration Concepts, built from the columns |
 | Classifying existing entities based on computed conditions | Entity Subtyping |
 | Fixed categories from source data with no extra attributes | Either; prefer Enumeration if the set is closed |
-| Derived categories from computed values | Entity Subtyping |
+| Derived categories from computed values | Entity Subtyping; a segment concept when the categories carry attributes |
 | Display-only value, or free text too messy to normalise | `String` property |
 
 ### Subtype constraint completeness
@@ -189,10 +176,7 @@ model.define(ActiveOrder(Order)).where(Order.status != "cancelled")
 Concepts can extend multiple parents for cross-cutting classifications:
 
 ```python
-ReturningVIPCustomer = model.Concept(
-    "ReturningVIPCustomer",
-    extends=[ReturningCustomer, VIPCustomer]
-)
+ReturningVIPCustomer = model.Concept("ReturningVIPCustomer", extends=[ReturningCustomer, VIPCustomer])
 ```
 
 ---
@@ -205,25 +189,23 @@ Every property in the model falls into one of three modes. Naming the mode expli
 
 | Mode | Definition | PyRel pattern | Example |
 |------|-----------|---------------|---------|
-| **Asserted** | Loaded from data, taken as ground truth | `model.define(C.prop(TABLE.col)).where(...)` | Customer.name from CUSTOMERS table |
+| **Asserted** | Loaded from data, taken as ground truth | `prop=TABLE.col` in the `.new()` that loads `C`, or `model.define(C.lookup(id=T.id).prop(T.col))` when another table holds it | Customer.name from CUSTOMERS table |
 | **Derived** | Computed on demand from other properties | `model.define(C.prop(expression))` | Customer.total_spend = sum(Order.amount) |
 | **Partially computed** | Some instances loaded from data, others computed | Both patterns on the same property | Product.price: loaded for most, computed for bundles |
 
 ```python
 # Asserted: loaded directly from source
 Customer.credit_score = model.Property(f"{Customer} has {Float:credit_score}")
-model.define(Customer.credit_score(TABLE.credit_score)).where(Customer.id == TABLE.id)
+model.define(Customer.lookup(id=SCORES.id).credit_score(SCORES.credit_score))
 
 # Derived: computed from base facts
 Customer.total_spend = model.Property(f"{Customer} has {Float:total_spend}")
-model.define(Customer.total_spend(aggs.sum(Order.amount).per(Customer)))
+model.define(Customer.total_spend(aggs.sum(Order.amount).per(Customer).where(Order.customer(Customer))))
 
 # Partially computed: some products have listed prices, bundles are computed
 Product.price = model.Property(f"{Product} has {Float:price}")
-model.define(Product.price(TABLE.price)).where(Product.id == TABLE.id)  # asserted
-model.define(Product.price(aggs.sum(BundleItem.price).per(Product))).where(
-    Bundle(Product)  # derived for bundles only
-)
+model.define(Product.lookup(id=PRICE_LIST.id).price(PRICE_LIST.price))  # asserted
+model.define(Bundle.price(aggs.sum(BundleItem.price).per(Bundle).where(BundleItem.bundle(Bundle))))  # derived for bundles only
 ```
 
 **Decision rule:** Prefer derived when base properties exist and the computation is straightforward -- this keeps the model authoritative and auditable. Use asserted for opaque externally-computed values. Partially computed is appropriate when most instances are loaded but a subset needs computation (e.g., default values, bundle pricing).
@@ -252,10 +234,9 @@ Property-per-attribute modeling (where each property is an independent declarati
 Customer.name = model.Property(f"{Customer} has {String:name}")
 Customer.email = model.Property(f"{Customer} has {String:email}")  # added later
 
-# Avoid: compound structure that must be restructured when domain changes
-Customer.contact_info = model.Relationship(
-    f"{Customer} has {String:name} and {String:email} and {String:phone}"
-)  # Adding a new field requires changing the reading string and all bindings
+# Avoid: compound structure that must be restructured when domain changes;
+# adding a field changes the reading string and all bindings
+Customer.contact_info = model.Relationship(f"{Customer} has {String:name} and {String:email} and {String:phone}")
 ```
 
 ### Historical properties (temporal tracking)
@@ -267,18 +248,16 @@ When a property changes over time and you need to track its history (not just th
 Product.price = model.Property(f"{Product} has {Float:price}")
 
 # Historical tracking: price per product per effective date
-Product.price_history = model.Property(
-    f"{Product} has {Float:price} effective {Date:effective_date}"
-)
+Product.price_history = model.Property(f"{Product} effective {Date:effective_date} has {Float:price}")
 # FD: (Product, Date) -> price -- each product has one price per date
 
 # Query current price: filter to max effective_date
 Product.current_price = model.Property(f"{Product} has {Float:current_price}")
-product_ref, price_ref, date_ref = Product.ref(), Float.ref(), Date.ref()
+price_ref, date_ref = Float.ref(), Date.ref()
 model.where(
-    Product.price_history(product_ref, price_ref, date_ref),
-    date_ref == aggs.max(date_ref).per(product_ref)
-).define(product_ref.current_price(price_ref))
+    Product.price_history(date_ref, price_ref),
+    date_ref == aggs.max(date_ref).per(Product)
+).define(Product.current_price(price_ref))
 ```
 
 **Decision rule:** Use time-indexed facts when:
@@ -322,11 +301,11 @@ Model hierarchies with same-type instance references and subtypes:
 
 ```python
 # Same-type reference for tree structures (two independent Category instances)
-Category.parent = model.Relationship(f"{Category} has parent {Category}")
+Category.parent = model.Relationship(f"{Category} has parent {Category:parent}")
 
 # Entity subtyping for levels
 RootCategory = model.Concept("RootCategory", extends=[Category])
-# Define: categories with no parent are roots
+model.define(RootCategory(Category)).where(model.not_(Category.parent))
 ```
 
 For downstream reasoning (queries, optimization, graph analysis), materialize aggregated values at hierarchy levels rather than traversing the hierarchy at query time.
@@ -337,15 +316,7 @@ Use `extends` to create derived concepts that represent filtered subsets:
 
 ```python
 Bridge = model.Concept("Bridge", extends=[Site])
-
-site1, site2 = Site.ref(), Site.ref()
-op = Operation.ref()
-
-model.define(Bridge(site1)).where(
-    Operation.source_site(op, site1),
-    Operation.destination_site(op, site2),
-    site1.region != site2.region
-)
+model.define(Bridge(Operation.source_site)).where(Operation.source_site.region != Operation.destination_site.region)
 ```
 
 This is cleaner than maintaining a boolean flag, and it lets you query `Bridge` directly as a concept with all `Site` properties inherited.
@@ -355,9 +326,7 @@ This is cleaner than maintaining a boolean flag, and it lets you query `Bridge` 
 Use when binary decomposition would create spurious connections or lose information:
 
 ```python
-Student.enrolled_with_grade = model.Relationship(
-    f"{Student} enrolled in {Course} with grade {Grade}"
-)
+Student.enrolled_with_grade = model.Relationship(f"{Student} enrolled in {Course} with grade {Grade}")
 ```
 
 **Decision rule:** If removing any participant from the fact makes the remaining information incomplete or ambiguous, you need a ternary relationship. If the fact decomposes cleanly into independent binary facts, use separate binary relationships.
@@ -372,16 +341,14 @@ When multiple entities tie on a computed value, choose a tiebreaking strategy:
 | No meaningful ordering among ties | Entity-based (`aggs.min(Entity)`) | Stable, does not mislead |
 | Multiple queries need same tiebreaker | Entity-based | Consistency across queries |
 
-Define tiebreaker logic once in a computed layer and reuse it everywhere to prevent discrepancies.
+Define tiebreaker logic once, in the definitions module of the concept it ranks, and reuse it everywhere to prevent discrepancies.
 
 ### N-ary relationships
 
 Relationships with more than two roles:
 
 ```python
-Order.contains = model.Relationship(
-    f"{Order} contains {Integer:quantity} of {Product}"
-)
+Order.contains = model.Relationship(f"{Order} contains {Integer:quantity} of {Product}")
 
 # Access roles
 Order.contains["quantity"]      # int value
@@ -398,7 +365,7 @@ When an aggregation is used in three or more downstream queries, materialize it:
 
 ```python
 Region.total_demand = model.Property(f"{Region} has {Float:total_demand}")
-model.define(Region.total_demand(sum(Order.quantity).per(Region)))
+model.define(Region.total_demand(sum(Order.quantity).per(Region).where(Order.region(Region))))
 
 # Downstream queries use the cached value
 model.where(Region.total_demand > threshold)

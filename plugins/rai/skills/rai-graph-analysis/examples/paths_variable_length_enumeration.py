@@ -1,10 +1,9 @@
 # Pattern: variable-length path enumeration over a self-referencing concept.
-# model.path(rel.repeat(min, max)).all().paths() enumerates; a native .where() on a
-# node ref filters DURING enumeration (no pandas). .all().paths() has WALK semantics
-# and there is no native simple-path mode, so drop node-repeating walks with a
-# PyRel post-filter -- a negated existential over positions, still in PyRel (not
-# pandas). pandas is used only to string-join names for display.
-# paths is PREVIEW / pre-GA.
+# model.path(Node.rel.repeat(min, max)).all().paths() enumerates. An attached .where()
+# on the start node filters during the search. .all() has WALK semantics and there
+# is no acyclic-path mode, so walks that revisit a node are dropped with a PyRel
+# filter after enumeration: a negated existential over positions. pandas is used
+# only to join names for display. Paths is PREVIEW.
 
 from relationalai.semantics import Integer, Model, String, not_, where
 
@@ -49,27 +48,31 @@ def reassemble(df):
     )
 
 
-# --- Native per-node filter: enumerate only paths that START at "c1". The
-#     .where() on the source ref is applied during enumeration (no pandas). ---
+# --- Count before enumerating. .all().count() counts the walks without building them,
+#     so it is a cheap check that the enumeration below will not blow up. ---
+n = model.path(Component.depends_on.repeat(1, 4)).all().count()
+print(f"{int(model.select(n).to_df().iloc[0, 0])} walks of 1-4 hops (counted, not enumerated)")
+
+# --- Enumerate only the paths that START at "c1". The filter on the start node is
+#     attached to the pattern, so it prunes during the search. ---
 start = Component.ref()
 rooted = model.where(
-    p := model.path(start.depends_on.repeat(1, 4)).all().paths(),
-    start.name == "c1",
+    p := model.path(start.depends_on.repeat(1, 4)).where(start.name == "c1").all().paths(),
 ).select(
     p.alias("path"),
     p.nodes["index"].alias("step"),
     Component(p.nodes).name.alias("component"),
 ).to_df()
-print(f"{len(reassemble(rooted))} paths rooted at 'c1' (native .where() filter):")
+print(f"\n{len(reassemble(rooted))} paths rooted at 'c1' (attached .where() filter):")
 for r in reassemble(rooted):
     print("  " + " -> ".join(r))
 
-# --- Enumerate ALL 1..4-hop paths, keeping only SIMPLE paths via a PyRel
-#     post-filter (no native simple-path mode): drop any path that revisits a
-#     node -- a negated existential over positions. The filter runs in PyRel. ---
+# --- Enumerate ALL 1..4-hop paths, keeping only ACYCLIC paths. There is no acyclic-path
+#     mode, so drop any path that revisits a node with a negated existential over
+#     positions. The filter runs in PyRel, after the search. ---
 i, j = Integer.ref(), Integer.ref()
 q = model.path(Component.depends_on.repeat(1, 4)).all().paths()
-simple = model.where(
+acyclic = model.where(
     q,
     not_(where(i < j, q.nodes(i) == q.nodes(j))),
 ).select(
@@ -77,7 +80,7 @@ simple = model.where(
     q.nodes["index"].alias("step"),
     Component(q.nodes).name.alias("component"),
 ).to_df()
-routes = reassemble(simple)
-print(f"\n{len(routes)} simple dependency paths (1-4 hops, PyRel simple-path filter):")
+routes = reassemble(acyclic)
+print(f"\n{len(routes)} acyclic dependency paths (1-4 hops, PyRel acyclic-path filter):")
 for r in routes:
     print(f"  L{len(r) - 1}: " + " -> ".join(r))

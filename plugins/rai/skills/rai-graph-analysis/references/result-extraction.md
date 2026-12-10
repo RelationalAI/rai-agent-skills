@@ -1,6 +1,7 @@
 <!-- TOC -->
 - [Output Shapes by Algorithm](#output-shapes-by-algorithm)
 - [Querying Results via DataFrame](#querying-results-via-dataframe)
+- [With deployments enabled](#with-deployments-enabled)
 - [Binding Results to Model Concepts](#binding-results-to-model-concepts)
 - [Creating Concept Entities from Graph Outputs](#creating-concept-entities-from-graph-outputs)
 - [Type Handling](#type-handling)
@@ -32,6 +33,8 @@
 ---
 
 ## Querying Results via DataFrame
+
+These patterns select algorithm outputs directly, which works only with deployments disabled. With deployments enabled, see [With deployments enabled](#with-deployments-enabled).
 
 ### Binary results: `(node, value)`
 
@@ -101,6 +104,20 @@ df = (
 ```
 
 ---
+
+## With deployments enabled
+
+With a `deployment` config, which local DuckDB execution also uses, a direct select of a graph output the model has not bound raises `UnpublishedQueryOutput`. In the model you deploy, bind node-valued results to the node concept ([Binding Results to Model Concepts](#binding-results-to-model-concepts)), and define a relationship of your own for pair-valued ones. `jaccard_similarity` and `cosine_similarity` run only on Snowflake ([SKILL.md](../SKILL.md#with-deployments-enabled)). With `node_concept=Site`:
+
+```python
+Site.similar_to = model.Relationship(f"{Site} has similarity {Float:score} with {Site:other}")
+a, b, s = graph.Node.ref(), graph.Node.ref(), Float.ref()
+model.where(graph.jaccard_similarity(full=True)(a, b, s)).define(Site(a).similar_to(s, Site(b)))
+
+# on a manual deploy, the read below goes in a script run after deploying
+x, y, score = Site.ref(), Site.ref(), Float.ref()
+df = model.where(x.similar_to(score, y), x.id < y.id).select(x.id, y.id, score).to_df()  # x.id < y.id keeps one orientation of each pair
+```
 
 ## Binding Results to Model Concepts
 
@@ -311,7 +328,8 @@ community_sizes["community"] = community_sizes["community"].astype(int)
 n1, n2, score = graph.Node.ref("a"), graph.Node.ref("b"), Float.ref("s")
 df = (
     model.where(
-        graph.jaccard_similarity()(n1, n2, score),
+        graph.jaccard_similarity(full=True)(n1, n2, score),
+        n1.id < n2.id,  # each pair once, without self-pairs
         score > 0.5,  # only high-similarity pairs
     )
     .select(n1.id.alias("node1"), n2.id.alias("node2"), score.alias("similarity"))

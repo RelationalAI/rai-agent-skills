@@ -1,105 +1,44 @@
-"""Multi-schema cross-system — 4 domains, individual Properties, cross-system linking.
-
-NOTE: Design-only example (requires Snowflake tables). Multi-schema (4 domains),
-cross-system entity linking, and domain-prefixed concept names for collision avoidance.
-
-Patterns: Multi-schema sources (4 organizational domains), many concepts with
-simple identity, Property for all scalar attributes (not bundled Relationships),
-Relationship for cross-system links (System A <-> System B),
-prefixed concept names for collision avoidance.
-Best practices: Property for scalars and functional FKs; Relationship for multi-valued links.
+"""Two systems record projects, tasks and users under different IDs; users are matched across them by email.
+Most of its properties are declared but not loaded.
 """
+
 from relationalai.semantics import Model, Date, DateTime, Float, Integer, String
 
 model = Model("Cross-System Integration")
 
-# ── Source Tables (multi-schema: 4 domains, 30+ tables) ──────────
-class Sources:
-    class ops_db:
-        class system_a:
-            jobs = model.Table("OPS_DB.SYSTEM_A.JOBS")
-            runners = model.Table("OPS_DB.SYSTEM_A.RUNNERS")
-            activity = model.Table("OPS_DB.SYSTEM_A.ACTIVITY")
-            deployment = model.Table("OPS_DB.SYSTEM_A.DEPLOYMENT")
-            ticket = model.Table("OPS_DB.SYSTEM_A.TICKET")
-            work_item = model.Table("OPS_DB.SYSTEM_A.WORK_ITEM")
-            work_item_review = model.Table("OPS_DB.SYSTEM_A.WORK_ITEM_REVIEW")
-            project = model.Table("OPS_DB.SYSTEM_A.PROJECT")
-            team = model.Table("OPS_DB.SYSTEM_A.TEAM")
-            user = model.Table("OPS_DB.SYSTEM_A.USER")
-            workflow = model.Table("OPS_DB.SYSTEM_A.WORKFLOW")
-            workflow_run = model.Table("OPS_DB.SYSTEM_A.WORKFLOW_RUN")
-        class system_b:
-            board = model.Table("OPS_DB.SYSTEM_B.BOARD")
-            comment = model.Table("OPS_DB.SYSTEM_B.COMMENT")
-            component = model.Table("OPS_DB.SYSTEM_B.COMPONENT")
-            epic = model.Table("OPS_DB.SYSTEM_B.EPIC")
-            task = model.Table("OPS_DB.SYSTEM_B.TASK")
-            project = model.Table("OPS_DB.SYSTEM_B.PROJECT")
-            iteration = model.Table("OPS_DB.SYSTEM_B.ITERATION")
-            user = model.Table("OPS_DB.SYSTEM_B.USER")
-            version = model.Table("OPS_DB.SYSTEM_B.VERSION")
-            worklog = model.Table("OPS_DB.SYSTEM_B.WORKLOG")
-        class infra:
-            consumer_account = model.Table("OPS_DB.INFRA.CONSUMER_ACCOUNT")
-            engine = model.Table("OPS_DB.INFRA.ENGINE")
-            transaction = model.Table("OPS_DB.INFRA.TRANSACTION")
-        class platform_api:
-            data_streams = model.Table("OPS_DB.PLATFORM_API.DATA_STREAMS")
-            databases = model.Table("OPS_DB.PLATFORM_API.DATABASES")
-            engines = model.Table("OPS_DB.PLATFORM_API.ENGINES")
-            transactions = model.Table("OPS_DB.PLATFORM_API.TRANSACTIONS")
+# --- System B ---
+SystemBUser = model.Concept("SystemBUser", identify_by={"id": String})
+SystemBUser.email = model.Property(f"{SystemBUser} has {String:email}")
 
-# ── Concepts ─────────────────────────────────────────────────────
-# System A domain
-SystemAUser = model.Concept("SystemAUser", identify_by={"id": Integer})
-model.define(SystemAUser.new(id=Sources.ops_db.system_a.user.id))
-
-SystemAProject = model.Concept("SystemAProject", identify_by={"id": Integer})
-model.define(SystemAProject.new(id=Sources.ops_db.system_a.project.id))
-
-SystemAWorkItem = model.Concept("SystemAWorkItem", identify_by={"id": Integer})
-model.define(SystemAWorkItem.new(id=Sources.ops_db.system_a.work_item.id))
-
-SystemAActivity = model.Concept("SystemAActivity", identify_by={"sha": String})
-model.define(SystemAActivity.new(sha=Sources.ops_db.system_a.activity.sha))
-
-SystemAWorkflow = model.Concept("SystemAWorkflow", identify_by={"id": Integer})
-model.define(SystemAWorkflow.new(id=Sources.ops_db.system_a.workflow.id))
-
-SystemAJob = model.Concept("SystemAJob", identify_by={"job_id": Integer})
-model.define(SystemAJob.new(job_id=Sources.ops_db.system_a.jobs.job_id))
-
-SystemATeam = model.Concept("SystemATeam", identify_by={"id": Integer})
-model.define(SystemATeam.new(id=Sources.ops_db.system_a.team.id))
-
-# System B domain
 SystemBProject = model.Concept("SystemBProject", identify_by={"id": Integer})
-model.define(SystemBProject.new(id=Sources.ops_db.system_b.project.id))
-
-SystemBTask = model.Concept("SystemBTask", identify_by={"id": Integer})
-model.define(SystemBTask.new(id=Sources.ops_db.system_b.task.id))
 
 SystemBIteration = model.Concept("SystemBIteration", identify_by={"id": Integer})
-model.define(SystemBIteration.new(id=Sources.ops_db.system_b.iteration.id))
+SystemBIteration.start_date = model.Property(f"{SystemBIteration} has {Integer:start_date}")
+SystemBIteration.end_date = model.Property(f"{SystemBIteration} has {Integer:end_date}")
+SystemBIteration.complete_date = model.Property(f"{SystemBIteration} has {Integer:complete_date}")
+SystemBIteration.state = model.Property(f"{SystemBIteration} has {String:state}")
+
+SystemBTask = model.Concept("SystemBTask", identify_by={"id": Integer})
+SystemBTask.summary = model.Property(f"{SystemBTask} has {String:summary}")
+SystemBTask.description = model.Property(f"{SystemBTask} has {String:description}")
+SystemBTask.original_estimate = model.Property(f"{SystemBTask} has {Float:original_estimate}")
+SystemBTask.remaining_estimate = model.Property(f"{SystemBTask} has {Float:remaining_estimate}")
+SystemBTask.time_spent = model.Property(f"{SystemBTask} has {Float:time_spent}")
+SystemBTask.assigned_to = model.Property(f"{SystemBTask} assigned to {SystemBUser:assigned_to}")
+SystemBTask.in_iteration = model.Property(f"{SystemBTask} is in {SystemBIteration:in_iteration}")
+SystemBTask.belongs_to_project = model.Property(f"{SystemBTask} belongs to {SystemBProject:belongs_to_project}")
 
 SystemBEpic = model.Concept("SystemBEpic", identify_by={"id": Integer})
-model.define(SystemBEpic.new(id=Sources.ops_db.system_b.epic.id))
+SystemBEpic.contains_task = model.Relationship(f"{SystemBEpic} contains {SystemBTask}")
 
-SystemBUser = model.Concept("SystemBUser", identify_by={"id": String})
-model.define(SystemBUser.new(id=Sources.ops_db.system_b.user.id))
+# --- System A ---
+SystemAActivity = model.Concept("SystemAActivity", identify_by={"sha": String})
+SystemAActivity.message = model.Property(f"{SystemAActivity} has {String:message}")
+SystemAActivity.timestamp = model.Property(f"{SystemAActivity} has {Integer:timestamp}")
+SystemAActivity.committer_name = model.Property(f"{SystemAActivity} has {String:committer_name}")
+SystemAActivity.author_name = model.Property(f"{SystemAActivity} has {String:author_name}")
 
-# ── Properties (scalar attributes — individual, not bundled) ─────
-# System A user
-SystemAUser.login = model.Property(f"{SystemAUser} has {String:login}")
-SystemAUser.name = model.Property(f"{SystemAUser} has {String:name}")
-SystemAUser.company = model.Property(f"{SystemAUser} has {String:company}")
-SystemAUser.bio = model.Property(f"{SystemAUser} has {String:bio}")
-SystemAUser.location = model.Property(f"{SystemAUser} has {String:location}")
-SystemAUser.is_site_admin = model.Relationship(f"{SystemAUser} is site admin")
-SystemAUser.created_at = model.Property(f"{SystemAUser} has {Integer:created_at}")
-
-# System A project
+SystemAProject = model.Concept("SystemAProject", identify_by={"id": Integer})
 SystemAProject.name = model.Property(f"{SystemAProject} has {String:name}")
 SystemAProject.full_name = model.Property(f"{SystemAProject} has {String:full_name}")
 SystemAProject.is_private = model.Relationship(f"{SystemAProject} is private")
@@ -110,7 +49,9 @@ SystemAProject.watcher_count = model.Property(f"{SystemAProject} has {Integer:wa
 SystemAProject.is_archived = model.Relationship(f"{SystemAProject} is archived")
 SystemAProject.default_branch = model.Property(f"{SystemAProject} has {String:default_branch}")
 
-# System A work item
+SystemAWorkItem = model.Concept("SystemAWorkItem", identify_by={"id": Integer})
+SystemAWorkItem.project = model.Property(f"{SystemAWorkItem} belongs to {SystemAProject:project}")
+SystemAProject.contains_work_item = SystemAWorkItem.project.alt(f"{SystemAProject:project} contains {SystemAWorkItem}")
 SystemAWorkItem.created_at = model.Property(f"{SystemAWorkItem} has {Integer:created_at}")
 SystemAWorkItem.updated_at = model.Property(f"{SystemAWorkItem} has {Integer:updated_at}")
 SystemAWorkItem.closed_at = model.Property(f"{SystemAWorkItem} has {Integer:closed_at}")
@@ -118,93 +59,81 @@ SystemAWorkItem.merge_ref = model.Property(f"{SystemAWorkItem} has {String:merge
 SystemAWorkItem.is_draft = model.Relationship(f"{SystemAWorkItem} is draft")
 SystemAWorkItem.source_ref = model.Property(f"{SystemAWorkItem} has {String:source_ref}")
 SystemAWorkItem.target_ref = model.Property(f"{SystemAWorkItem} has {String:target_ref}")
+SystemAWorkItem.implements_task = model.Relationship(f"{SystemAWorkItem} implements {SystemBTask}")
+SystemAWorkItem.contains_activity = model.Relationship(f"{SystemAWorkItem} contains {SystemAActivity}")
 
-# System A activity
-SystemAActivity.message = model.Property(f"{SystemAActivity} has {String:message}")
-SystemAActivity.timestamp = model.Property(f"{SystemAActivity} has {Integer:timestamp}")
-SystemAActivity.committer_name = model.Property(f"{SystemAActivity} has {String:committer_name}")
-SystemAActivity.author_name = model.Property(f"{SystemAActivity} has {String:author_name}")
+SystemAWorkflow = model.Concept("SystemAWorkflow", identify_by={"id": Integer})
 
-# System B task
-SystemBTask.summary = model.Property(f"{SystemBTask} has {String:summary}")
-SystemBTask.description = model.Property(f"{SystemBTask} has {String:description}")
-SystemBTask.original_estimate = model.Property(f"{SystemBTask} has {Float:original_estimate}")
-SystemBTask.remaining_estimate = model.Property(f"{SystemBTask} has {Float:remaining_estimate}")
-SystemBTask.time_spent = model.Property(f"{SystemBTask} has {Float:time_spent}")
+SystemAJob = model.Concept("SystemAJob", identify_by={"job_id": Integer})
 
-# System B iteration
-SystemBIteration.start_date = model.Property(f"{SystemBIteration} has {Integer:start_date}")
-SystemBIteration.end_date = model.Property(f"{SystemBIteration} has {Integer:end_date}")
-SystemBIteration.complete_date = model.Property(f"{SystemBIteration} has {Integer:complete_date}")
-SystemBIteration.state = model.Property(f"{SystemBIteration} has {String:state}")
+SystemATeam = model.Concept("SystemATeam", identify_by={"id": Integer})
 
-# ── Multi-valued concept-to-concept associations (Relationship) ─────────────────────
-# Cross-system linking (different identity systems)
-SystemAUser.system_b_user_mapping = model.Relationship(
-    f"{SystemAUser} links to {SystemBUser}")
-SystemAWorkItem.implements_task = model.Relationship(
-    f"{SystemAWorkItem} implements {SystemBTask}")
+SystemAUser = model.Concept("SystemAUser", identify_by={"id": Integer})
+SystemAUser.login = model.Property(f"{SystemAUser} has {String:login}")
+SystemAUser.name = model.Property(f"{SystemAUser} has {String:name}")
+SystemAUser.email = model.Property(f"{SystemAUser} has {String:email}")
+SystemAUser.company = model.Property(f"{SystemAUser} has {String:company}")
+SystemAUser.bio = model.Property(f"{SystemAUser} has {String:bio}")
+SystemAUser.location = model.Property(f"{SystemAUser} has {String:location}")
+SystemAUser.is_site_admin = model.Relationship(f"{SystemAUser} is site admin")
+SystemAUser.created_at = model.Property(f"{SystemAUser} has {Integer:created_at}")
+# The two systems give users different IDs but share their email addresses.
+SystemAUser.system_b_user_mapping = model.Relationship(f"{SystemAUser} links to {SystemBUser}")
+model.where(SystemAUser.email == SystemBUser.email).define(SystemAUser.system_b_user_mapping(SystemBUser))
+SystemAUser.created_work_item = model.Relationship(f"{SystemAUser} created {SystemAWorkItem}")
+SystemAUser.belongs_to_team = model.Relationship(f"{SystemAUser} belongs to {SystemATeam}")
 
-# Within System A
-SystemAUser.created_work_item = model.Relationship(
-    f"{SystemAUser} created {SystemAWorkItem}")
-SystemAProject.contains_work_item = model.Relationship(
-    f"{SystemAProject} contains {SystemAWorkItem}")
-SystemAWorkItem.contains_activity = model.Relationship(
-    f"{SystemAWorkItem} contains {SystemAActivity}")
-SystemAUser.belongs_to_team = model.Relationship(
-    f"{SystemAUser} belongs to {SystemATeam}")
+# --- Tasks and iterations ---
+system_b_task = model.Table("OPS_DB.SYSTEM_B.TASK")
+model.define(SystemBTask.new(id=system_b_task.id))
 
-# Within System B
-SystemBEpic.contains_task = model.Relationship(
-    f"{SystemBEpic} contains {SystemBTask}")
-SystemBTask.assigned_to = model.Relationship(
-    f"{SystemBTask} assigned to {SystemBUser}")
-SystemBTask.in_iteration = model.Relationship(
-    f"{SystemBTask} assigned to {SystemBIteration}")
-SystemBTask.belongs_to_project = model.Relationship(
-    f"{SystemBTask} belongs to {SystemBProject}")
+system_b_iteration = model.Table("OPS_DB.SYSTEM_B.ITERATION")
+model.define(SystemBIteration.new(id=system_b_iteration.id))
 
-# ── Representative data bindings ─────────────────────────────────
-# Illustrative subset showing the three binding patterns used across this model:
-# (a) scalar property binding via lookup + property call,
-# (b) within-system FK relationship via lookup on both ends,
-# (c) cross-system FK relationship via a shared business key (e.g., email).
-# The remaining concepts/properties follow the same patterns against their source tables.
+# --- Projects and epics ---
+system_b_project = model.Table("OPS_DB.SYSTEM_B.PROJECT")
+model.define(SystemBProject.new(id=system_b_project.id))
 
-# (a) Scalar properties — System A user
-system_a_user = Sources.ops_db.system_a.user
-model.define(
-    SystemAUser.lookup(id=system_a_user.id)
-    .login(system_a_user.login)
-)
-model.define(
-    SystemAUser.lookup(id=system_a_user.id)
-    .name(system_a_user.name)
-)
-sa_user = SystemAUser.ref()
-model.define(sa_user.is_site_admin()).where(
-    sa_user.lookup(id=system_a_user.id),
-    system_a_user.site_admin == True,
-)
+system_b_epic = model.Table("OPS_DB.SYSTEM_B.EPIC")
+model.define(SystemBEpic.new(id=system_b_epic.id))
 
-# (b) Within-system FK — work item belongs to project
-work_item = Sources.ops_db.system_a.work_item
-sa_project = SystemAProject.ref()
-sa_work_item = SystemAWorkItem.ref()
-model.define(sa_project.contains_work_item(sa_work_item)).where(
-    sa_project.lookup(id=work_item.project_id),
-    sa_work_item.lookup(id=work_item.id),
-)
+# --- Projects ---
+system_a_project = model.Table("OPS_DB.SYSTEM_A.PROJECT")
+model.define(SystemAProject.new(id=system_a_project.id))
 
-# (c) Cross-system FK — System A user linked to System B user via shared email
-# (email isn't an ID on either side, so join on the shared business key)
-system_a_user_email = system_a_user.email
-system_b_user = Sources.ops_db.system_b.user
-sa_user = SystemAUser.ref()
-sb_user = SystemBUser.ref()
-model.define(sa_user.system_b_user_mapping(sb_user)).where(
-    sa_user.lookup(id=system_a_user.id),
-    sb_user.lookup(id=system_b_user.id),
-    system_a_user_email == system_b_user.email,
+# --- Work items ---
+system_a_work_item = model.Table("OPS_DB.SYSTEM_A.WORK_ITEM")
+model.define(SystemAWorkItem.new(
+    id=system_a_work_item.id,
+    project=SystemAProject.lookup(id=system_a_work_item.project_id),
+))
+
+# --- Activity ---
+system_a_activity = model.Table("OPS_DB.SYSTEM_A.ACTIVITY")
+model.define(SystemAActivity.new(sha=system_a_activity.sha))
+
+# --- Workflows and jobs ---
+system_a_workflow = model.Table("OPS_DB.SYSTEM_A.WORKFLOW")
+model.define(SystemAWorkflow.new(id=system_a_workflow.id))
+
+system_a_jobs = model.Table("OPS_DB.SYSTEM_A.JOBS")
+model.define(SystemAJob.new(job_id=system_a_jobs.job_id))
+
+# --- Teams ---
+system_a_team = model.Table("OPS_DB.SYSTEM_A.TEAM")
+model.define(SystemATeam.new(id=system_a_team.id))
+
+# --- Users ---
+system_b_user = model.Table("OPS_DB.SYSTEM_B.USER")
+model.define(SystemBUser.new(id=system_b_user.id, email=system_b_user.email))
+
+system_a_user = model.Table("OPS_DB.SYSTEM_A.USER")
+model.define(SystemAUser.new(
+    id=system_a_user.id,
+    login=system_a_user.login,
+    name=system_a_user.name,
+    email=system_a_user.email,
+))
+model.where(system_a_user.site_admin == True).define(
+    SystemAUser.lookup(id=system_a_user.id).is_site_admin()
 )

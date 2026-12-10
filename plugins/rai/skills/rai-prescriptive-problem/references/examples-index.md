@@ -24,6 +24,7 @@
 | Chained graph → prescriptive | Graph centrality enrichment feeding prescriptive objective weight | [examples/chained_graph_prescriptive.py](../examples/chained_graph_prescriptive.py) |
 | Chained graph → constraint | Graph centrality as prescriptive constraint lower bound (proportional allocation) | [examples/chained_graph_constraint.py](../examples/chained_graph_constraint.py) |
 | Chained rules → prescriptive | Rules-derived boolean flags as hard constraints + cost surcharges in optimizer | [examples/chained_rules_prescriptive.py](../examples/chained_rules_prescriptive.py) |
+| Chained prescriptive → prescriptive (deploy mode) | Two configured Problems, the downstream constraint reading the upstream's decisions on every entity, not only those with a value; status-gated published plan | [examples/chained_problems_deploy.py](../examples/chained_problems_deploy.py) |
 | Heterogeneous added objective | Adding separate cost totals from different concept scopes | [examples/heterogeneous_added_objective.py](../examples/heterogeneous_added_objective.py) |
 | Slack variables penalty | Slack variables absorbing shortfall + penalty term for soft constraints | [examples/slack_variables_penalty.py](../examples/slack_variables_penalty.py) |
 | Pre-solve feasibility gate | Aggregation-query gate via `aggs.count` / `aggs.sum().per()` — trivial-solution detection + per-scope feasibility precheck (push-down for source-table-backed models) | [examples/presolve_feasibility_gate.py](../examples/presolve_feasibility_gate.py) |

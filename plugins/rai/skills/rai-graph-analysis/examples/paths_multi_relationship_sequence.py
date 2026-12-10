@@ -1,9 +1,9 @@
-# Pattern: multi-relationship sequence -- a route that alternates between two
-# DIFFERENT relationships (two distinct edge types between the same node type),
-# passed as separate edge arguments to model.path(). Key idea:
-# path(a.rel_a, b.rel_b).all().paths() -- consecutive edges share the node between
-# them; p.relationships[idx] reads the edge label (which relationship) at each hop.
-# paths is PREVIEW / pre-GA.
+# Pattern: multi-relationship sequence. A route that takes two DIFFERENT
+# relationships in order (two edge types between the same node type), passed as
+# separate edge arguments to model.path(). Key idea:
+# path(a.rel_a, b.rel_b).all().paths(): consecutive edges share the node between
+# them; p.relationships reads the edge label (which relationship) at each hop.
+# Paths is PREVIEW.
 
 from relationalai.semantics import Integer, Model, String
 
@@ -40,8 +40,7 @@ nodes_df = model.where(seq).select(
     Node(seq.nodes).name.alias("node"),
 ).to_df()
 
-# Edge label at each hop: p.relationships gives which relationship (Node.rel_a / Node.rel_b)
-# was traversed, so each hop of the route can be annotated by its edge type.
+# Edge label at each hop. p.relationships gives which relationship was traversed.
 edges_df = model.where(seq).select(
     seq.alias("path"),
     seq.relationships["index"].alias("hop"),
@@ -58,7 +57,6 @@ edges_df = edges_df.drop_duplicates(["path", "hop"]).sort_values(["path", "hop"]
 routes = []
 for path_id, g in nodes_df.groupby("path"):
     names = list(g.sort_values("step")["node"])
-    # The per-hop label is `Owner.rel` (e.g. "Node.rel_a").
     types = list(edges_df[edges_df["path"] == path_id].sort_values("hop")["edge_type"])
     label = names[0]
     for name, etype in zip(names[1:], types):

@@ -4,7 +4,7 @@
   - [Diagnosing issues from display output](#diagnosing-issues-from-display-output)
 - [Counts before display, especially for large problems](#counts-before-display-especially-for-large-problems)
 - [Targeted Inspection with `display_string`](#targeted-inspection-with-display_string)
-- [`problem.printed_model()` — Solver Model Text Representation](#problemprinted_model--solver-model-text-representation)
+- [`problem.read_printed_model()` — Solver Model Text Representation](#problemread_printed_model--solver-model-text-representation)
 - [Re-solving the Same Problem](#re-solving-the-same-problem)
 <!-- /TOC -->
 
@@ -50,7 +50,7 @@ by content rather than by scanning for a symbolic form the renderer never emits.
 
 ### Diagnosing issues from display output
 
-`<unrendered>` in place of a `display()` row's text means an incomplete engine read, or an argument the renderer cannot consume (the whole expression fails closed rather than rendering partially). It never means a missing install: `display()` installs on demand, and it raises `ValueError` before printing if a variable is unnamed.
+`<unrendered>` in place of a `display()` row's text means an incomplete engine read, or an argument the renderer cannot consume (the whole expression fails closed rather than rendering partially). It never means a missing install: `display()` installs on demand (in deploy mode it raises `ValueError` instead, naming `install_display()`), and it raises `ValueError` before printing if a variable is unnamed.
 
 The display output is the primary diagnostic tool — it shows the **materialized** formulation (after entity creation, `.where()` filtering, and `.per()` grouping), not just what was declared in code.
 
@@ -102,7 +102,7 @@ Rendered numbers are backend-dependent: a float literal at or above `1e6` render
 
 `display_string` is declared whether or not its rules are installed, so the select always returns a row per expression and a **null** `display_string` is never accompanied by an error. Two causes account for almost every case, and they need different fixes:
 
-- **The rules are not installed.** Only `problem.display()` installs on demand; a direct select does not.
+- **The rules are not installed.** Only `problem.display()` installs on demand, and only without deployments; a direct select does not.
 - **A decision variable in the expression was declared without `name=`.** Expressions render server-side from `Variable.name`, so one over an unnamed variable stays null *after* a correct install. Re-installing will not fix it — a second install is a no-op. Name every variable you intend to inspect.
 
 (Rarer causes exist — an incomplete engine read, or an argument the renderer cannot consume, which fails the whole expression closed rather than rendering it partially — so treat these two as the first checks, not the only ones.)
@@ -162,14 +162,18 @@ sample = model.select(cap.name).where(cap).where(cap.name == "cap_NYC_LAX").to_d
 
 ---
 
-## `problem.printed_model()` — Solver Model Text Representation
+## `problem.read_printed_model()` — Solver Model Text Representation
 
-After calling `problem.solve()` with `print_format=`, access the text representation via `problem.printed_model()` (Relationship) or `problem.solve_info().printed_model` (Python):
+After calling `problem.solve()` with `print_format=`, read the text with `problem.read_printed_model()` (a `str`, or `None` when the result carries no print), or save it with `problem.write_printed_model(path)`, which raises when there is no print. `solve_info()` does not include the print. In deploy mode pass `print_format=` to `configure()` and call `problem.install_solve_info()` in the model file; both methods then read the print stored by the last refresh that wrote results, so check the refresh state first (`rai-prescriptive-results` > Deploy-mode results).
 
 ```python
 # Get LP format (useful for debugging)
 problem.solve("highs", print_format="lp", print_only=True)
-print(problem.solve_info().printed_model)
+print(problem.read_printed_model())
+
+# A large model: write the print to a file instead of holding it as a string
+problem.solve("highs", print_format="mps", print_only=True)
+problem.write_printed_model("model.mps")
 
 # Available formats: "moi" (MathOptInterface human-readable), "latex", "mof" (MathOptInterface JSON), "lp", "mps", "nl" (AMPL)
 ```

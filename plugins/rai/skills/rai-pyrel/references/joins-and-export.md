@@ -187,7 +187,7 @@ orders_with_both = aggs.count(order).per(product_a, product_b).where(
 )
 ```
 
-**Promotion rule:** If multiple app functions share the same helper, evaluate whether it represents business logic (promote to computed layer) or utility logic (keep as shared helper).
+**Promotion rule:** If multiple app functions share the same helper, evaluate whether it represents business logic (promote to the concept's definitions module) or utility logic (keep as shared helper).
 
 ### Named refs for independent aggregation contexts
 
@@ -330,7 +330,7 @@ orders_table = model.Table("DB.SCHEMA.ORDERS")
 model.define(
     Order.new(
         orders_table.to_schema(exclude=["customer_id"]),
-        customer=Customer.new(id=orders_table.customer_id),
+        customer=Customer.lookup(id=orders_table.customer_id),
     )
 )
 ```

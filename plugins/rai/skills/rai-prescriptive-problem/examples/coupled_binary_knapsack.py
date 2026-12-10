@@ -42,8 +42,7 @@ problem.solve_for(Investment.x_selected, type="bin", name=["inv", Investment.id]
 # Approved project demand at each site <= existing capacity + investment capacity.
 # Capture the constraint ref + name=[Site.id] so display rows are identifiable.
 # A site with no Project or no Investment rows reads 0 for that sum (`| 0`). A site with no
-# current_capacity gets no row on releases through 2.0.0 and an always-false row on later ones, so the
-# gate below checks the data.
+# current_capacity gets a row that cannot hold (the problem is infeasible), so the gate below checks the data.
 project_demand = (
     sum(ProjectRef.x_approved * ProjectRef.capacity_needed).where(ProjectRef.site == Site).per(Site) | 0
 )

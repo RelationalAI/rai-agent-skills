@@ -10,7 +10,6 @@ After `problem.solve()`, these accessors return Relationships usable in `model.r
 | `problem.objective_value()` | Relationship | Optimal objective value |
 | `problem.num_points()` | Relationship | Number of solutions returned |
 | `problem.error()` | Relationship | Error message tuple (if solve failed) |
-| `problem.printed_model()` | Relationship | Text representation (with `print_format=`) |
 | `problem.num_variables()` | Relationship | Total registered variables |
 | `problem.num_constraints()` | Relationship | Total constraints |
 | `problem.num_min_objectives()` | Relationship | Number of minimize objectives |

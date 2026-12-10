@@ -52,7 +52,7 @@ Product.cost.inspect()        # executes, prints DataFrame
 |-----------|--------|-------------------|
 | **Validation** | unary `Relationship` | `model.where(cond).define(Entity.is_valid())` |
 | **Classification** | subtype via `extends` | `model.define(HighValue(Entity)).where(Entity.score > t)` |
-| **Derivation** | `Property` | `model.define(Entity.total(aggs.sum(Child.val).per(Entity)))` |
+| **Derivation** | `Property` | `model.define(Entity.total(aggs.sum(Child.val).per(Entity).where(Child.entity(Entity))))` |
 | **Alerting** | unary `Relationship` | `model.where(model.not_(E.resolved), elapsed > limit).define(E.is_breach())` |
 | **Reconciliation** | `Property` delta + flag | `define(M.delta(A.v - B.v))`, then `where(math.abs(M.delta) > tol).define(M.has_discrepancy())` |
 
@@ -64,7 +64,7 @@ For solver formulation (`Problem`, `solve_for`, `satisfy`, minimize/maximize) se
 
 ### Model patterns
 
-`model = Model("my_model")` — params: `name`, `config` (auto-discovers `raiconfig.yaml`), `exclude_core`, `is_library`. **Always use the model-method forms** `model.define()/where()/select()` — standalone `define()`/`where()`/`select()` fail when multiple Models exist. Define models at module level (tooling needs them at import time); reasoner-specific code goes in functions that receive the model. For imports beyond Quick Reference (reasoners, `std`, builtin shadowing), see [imports.md](references/imports.md).
+`model = Model("my_model")` — params: `name`, `config` (auto-discovers `raiconfig.yaml`), `exclude_core`, `is_library`. **Always use the model-method forms** `model.define()/where()/select()` — standalone `define()`/`where()`/`select()` fail when multiple Models exist. Define models at module level (tooling needs them at import time); reasoner-specific code goes in functions that receive the model, except rules that define model facts from a reasoner (a graph's degree, say), which sit at module level with the rest of the model. For imports beyond Quick Reference (reasoners, `std`, builtin shadowing), see [imports.md](references/imports.md).
 
 ### Type system
 
@@ -80,16 +80,16 @@ Bare `Number` (unparameterized) causes type-inference issues — always `Number.
 
 ### Properties and Relationships
 
-The choice is about **multiplicity**; both support any arity. **Property** enforces a functional dependency — all fields except the last are keys, the last is the unique value. Use for **many-to-one**: scalar attributes, functional concept-to-concept FKs, unary flags, N-ary with FD. **Relationship** has no uniqueness constraint. Use for **many-to-many**. Full design treatment (FD semantics, junction concepts, hyper edges, solver safety): `rai-ontology` § Relationship Principles.
+The choice is about **multiplicity**; both support any arity. **Property** enforces a functional dependency — all fields except the last are keys, the last is the unique value. Use for **many-to-one**: scalar attributes, functional concept-to-concept FKs, N-ary with FD. **Relationship** has no uniqueness constraint. Use for **many-to-many** and for unary flags. Full design treatment (FD semantics, junction concepts, hyper edges, solver safety): `rai-ontology` § Relationship Principles.
 
 ```python
 Food.cost = model.Property(f"{Food} has {Float:cost}")                        # scalar
 Order.customer = model.Property(f"{Order} placed by {Customer:customer}")     # functional FK
-Order.is_rush = model.Property(f"{Order} is rush order")                      # unary flag
 Food.contains = model.Property(f"{Food} contains {Nutrient} in {Float:qty}")  # ternary w/ FD
 Stock.covar = model.Property(f"{Stock:stock1} and {Stock:stock2} have {Float:covar}")  # same-type slots need names
 Parent.has_child = model.Relationship(f"{Parent} has {Child}")                # one-to-many
 Worker.available_for = model.Relationship(f"{Worker} is available for {Shift}")  # many-to-many
+Order.is_rush = model.Relationship(f"{Order} is rush order")                  # unary flag
 x = model.Relationship(f"{Float:x}")                                          # standalone scalar variable
 ```
 
@@ -141,7 +141,7 @@ Access via `model.Enum` (not a standalone import). Integer members, CSV-to-membe
 ```python
 model.define(Food.new(model.data(csv).to_schema()))                       # auto-map
 food_data = model.data(read_csv("foods.csv"))                             # explicit map
-model.define(food := Food.new(name=food_data.name), food.cost(food_data.cost))
+model.define(Food.new(name=food_data.name, cost=food_data.cost))
 ```
 
 Snowflake tables follow the same `model.Table(...)` + `lookup`/`define` pattern. FK binding, column casing/renaming, `to_schema()` rules, unary flags, optional vs required columns: [data-loading.md](references/data-loading.md). Strategy (authoritative vs joinable sources): `rai-ontology`. Auth: `rai-setup`.
@@ -207,7 +207,7 @@ Braces invoke `__format__()` on concept/type objects to resolve IDs. Escaped bra
 A head variable the body leaves free cross-products over the whole concept → `FDError` or `Unground Variable`.
 
 ```python
-# WRONG — Item.bin (anon var) and Bin (var over all bins) are independent: cartesian (`Problem.satisfy` on releases after 2.0.0 refuses it, since the where does not name the .per() group).
+# WRONG — Item.bin (anon var) and Bin (var over all bins) are independent: cartesian (`Problem.satisfy` refuses it, since the where does not name the .per() group).
 model.require(sum(Item.x_assigned).per(Item.bin) <= Bin.cap)
 # RIGHT — outer where binds the FK to the Concept; bare references unify.
 model.where(Item.bin == Bin).require(sum(Item.x_assigned).per(Bin) <= Bin.cap)
@@ -319,7 +319,7 @@ aggs.sum(Shipment.qty * Shipment.delay_days).per(Supplier).alias("qd")    # arit
 aggs.count(Shipment).per(Supplier).where(Shipment.is_delayed()).alias("delayed")  # scoped
 ```
 
-- **Empty aggregations return no row, not zero** — coalesce with `| 0` for missing groups.
+- **Empty aggregations return no row, not zero** — coalesce with `| 0` (or `.or_(0)`) for missing groups.
 - **Integer division**: `count` is integer — multiply one operand by `1.0` (or `100.0`) for float ratios.
 - `count(X, condition)`, conditional `.where()` on aggregates, standalone `per(X).sum(Y)`: [aggregation-advanced.md](references/aggregation-advanced.md).
 

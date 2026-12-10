@@ -25,10 +25,10 @@ The RAI Graph reasoner (`relationalai.semantics.reasoners.graph.Graph`) analyzes
 | **Similarity / Link Prediction** | "Which entities are most alike?" "Who should be connected?" | Concepts with overlapping neighborhoods | `jaccard_similarity()`, `cosine_similarity()`, `adamic_adar()`, `preferential_attachment()` |
 | **Bridge Detection** | "Which nodes are critical connectors? Single points of failure?" | Network where node removal could disconnect components | WCC + derived Bridge concept (cross-boundary analysis) |
 | **Clustering Coefficient** | "How tightly connected are local neighborhoods?" | Dense local clusters | `local_clustering_coefficient()`, `average_clustering_coefficient()`, `triangle_count()` |
-| **Path enumeration (variable-length)** (PREVIEW) | "What is the actual route from X to Y?" "What's on the path of intermediaries?" "All dependency paths from this feature?" | Self-referencing or chained relationships where the answer is the *sequence*, not the endpoints | `m.path(rel.repeat(min, max)).all().paths()` — see `rai-graph-analysis` paths.md |
+| **Path queries (variable-length)** (PREVIEW) | "Is X connected to Y?" "What is the shortest route from X to Y?" "How many routes are there?" "What's on the path of intermediaries?" "All dependency paths from this feature?" | Self-referencing or chained relationships, when the question is about routes rather than node metrics | `m.path(src, ..., dst)` with a selector: `.exists()`, `.any_shortest().per(src, dst).paths()`, `.all_shortest().per(src, dst).count()` or `.paths()`, `.all().count()`, `.all().paths()` — see `rai-graph-analysis` paths.md |
 
 **Disambiguation rules:**
-- "The actual route" / "the path of intermediaries" / "all paths satisfying joint per-path conditions" → path enumeration (`m.path(...).all().paths()`, PREVIEW), **not** `reachable()` (which returns only pairs) or `distance()` (returns pairs and the length of the shortest path between them)
+- "The actual route" / "the path of intermediaries" / "all paths satisfying joint per-path conditions" → a path query (`m.path(...)` with a selector, PREVIEW), **not** `reachable()` (which returns only pairs) or `distance()` (returns pairs and the length of the shortest path between them). "Is X connected to Y through this relationship?" → `.exists()`; "the shortest route" → `.any_shortest()`; "every shortest route" or "how many shortest routes" → `.all_shortest()`; "how many routes" → `.all().count()`; only "every route" needs `.all().paths()`. `.all().paths()` and `.all_shortest().paths()` are the expensive options; their output can be exponential. If you must enumerate, constrain the pattern as tightly as possible and run the matching `.count()` first.
 - "Rank/score routes by a value accumulated *along* the path" → path enumeration + aggregate-along-route; "decompose this network into its critical paths" → path enumeration between typed endpoints
 - "Paths satisfying variable conditions (e.g., start at `x`, reach `y` in fewer than 2 hops, reach `z` in fewer than 5 hops)" → variable-length, variable-structure path queries
 - "Are these reachable?" / "list the reached set" → `reachable()`, not paths
@@ -53,11 +53,11 @@ Which RAI Graph method to use. Maps directly to `Graph` instance methods:
 - Reachability: `reachable` (with `from_=` or `to=` parameter)
 - Distance: `distance` (supports weighted graphs, non-negative weights)
 - Similarity: `jaccard_similarity`, `cosine_similarity`, `adamic_adar`
-- Path enumeration (PREVIEW): `m.path(*expr).where(*filters).all().paths()` — variable-structure all-walks path traversals, from which you extract `.nodes`, `.relationships`, and `.relationship_fields`.
-  - `expr` may be a `Chain` (an edge), a `Concept` or `Ref` (a node), a nested `path()` pattern, or `.repeat(min, max)` attached to a `Chain` or `path()` — e.g. `m.path(x.follows, y.works_with.repeat(2, 5)).where(y.name == "Bob")`.
-  - `filters` is optional and accelerates enumeration by keeping only the desired output paths. A single filter may reference only one node, or the two endpoints of one edge.
+- Path queries (PREVIEW): `m.path(*expr).where(*filters)` builds a pattern; a selector then says what to return — `.exists()` (a condition that a matching path connects the endpoints; select both, one, or neither endpoint to check it per pair, per source/target, or overall, respectively), `.any_shortest().per(src, dst).paths()` (one shortest path per pair), `.all_shortest().per(src, dst).count()` or `.all().count()` (counts, no enumeration), `.all_shortest().per(src, dst).paths()` or `.all().paths()` (every shortest path, or every path, as a `Path` with `.nodes`, `.relationships` and `.relationship_fields`).
+  - `expr` may be a `Chain` (an edge), a bare `Relationship`, a `Concept` or `Ref` (a node), a `union(...)` of nodes or of edges, a nested `path()` pattern, or `.repeat(min, max)` attached to a `Chain` or `path()` — e.g. `m.path(x.follows, y.works_with.repeat(2, 5)).where(y.name == "Bob")`.
+  - `filters` is optional and prunes the search. A single filter may reference one node, both ends of one hop, or the path's first and last node (accepted, but it runs as a post-filter after the search).
   - No `Graph` instance is needed — `path` operates natively over the ontology.
-  - `reverse` / `undirected` are not yet implemented (raise `PathAPINotImplemented`); shortest paths use `.any_shortest()` / `.all_shortest()` with `.per(...)`.
+  - `reverse` / `undirected` are not yet implemented; extend the model with a reversed or bidirectional relationship instead.
 
 ### graph_construction
 How to build the `Graph` instance:

@@ -82,7 +82,7 @@ model.define(
 
 # --- Graph construction: co-purchase undirected weighted ---
 
-graph = Graph(model, directed=False, weighted=True, node_concept=Customer, aggregator="sum")
+graph = Graph(model, directed=False, weighted=True, node_concept=Customer, aggregator="sum", name="customer_co_purchase")
 
 left_order, right_order = Order.ref(), Order.ref()
 model.where(

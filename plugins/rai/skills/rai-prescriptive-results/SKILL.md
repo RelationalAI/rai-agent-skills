@@ -48,7 +48,7 @@ Solver-independent names, mapped to each backend's own option (solver-specific k
 | `silent` / `log_to_console` | bool | Suppress / stream solver output |
 | `solution_limit` | int | Max points returned. MiniZinc enumerates up to K distinct solutions; HiGHS returns one, and the limit can stop its MIP search early. [solver-parameters.md](references/solver-parameters.md) > `solution_limit` semantics |
 | `relative_gap_tolerance` / `absolute_gap_tolerance` | float | Optimality gap (e.g. 0.01 = 1%) |
-| `print_only` / `print_format` | bool / str | Print the solver model without solving; formats `"moi"`, `"latex"`, `"mof"`, `"lp"`, `"mps"`, `"nl"` → `si.printed_model` |
+| `print_only` / `print_format` | bool / str | `print_format` also returns the solver model as text, with or without the solve; `print_only=True` skips the solve. Formats `"moi"`, `"latex"`, `"mof"`, `"lp"`, `"mps"`, `"nl"` → `problem.read_printed_model()` or `problem.write_printed_model(path)` |
 | `sensitivity` | bool | Populate post-solve duals (`reduced_cost`, `shadow_price`, `basis_status`). LP/QP only; **requires an objective**; not with `solution_limit`/`print_only` |
 | `conflict` | bool | Populate conflict / IIS on an infeasible model (`con.in_conflict`, `var.*_in_conflict`, `si.conflict_status`). **No objective required**; works on MIP; not with `print_only` |
 
@@ -89,7 +89,6 @@ The same `Problem` can be solved again, and `solve_for` / `satisfy` calls accumu
 | `si.objective_value` | float/int | Objective value — `None` when no point was returned, but an infeasible point still carries a value; **check status first** |
 | `si.solve_time_sec` / `si.num_points` / `si.solver_version` | | Wall-clock, result count (an `INFEASIBLE` solve can report 1), solver version |
 | `si.primal_status` | str/None | Result status of the returned point; `"FEASIBLE_POINT"` = a usable solution, `None` or `"NO_SOLUTION"` = no point. |
-| `si.printed_model` | str | Solver-model text (when `print_format=` was set) |
 | `si.sensitivity` / `si.conflict` | bool | Which diagnostics this solve requested |
 | `si.conflict_status` | str/None | `"CONFLICT_FOUND"` / `"NO_CONFLICT_EXISTS"` / `"NOT_SUPPORTED"` / `"FAILED"`; `None` unless `conflict=True` |
 | `si.error` | tuple | Solver's reason(s) on error — a `FAILED` conflict's reason rides this channel too |
@@ -147,39 +146,41 @@ Reading a marginal or conflict flag **by entity** requires the constraint's grou
 
 ### Deploy-mode results
 
-A Problem registered with `configure()` (`rai-prescriptive-problem` > Deploy Mode) has results only after a refresh, and each refresh re-solves, except a scheduled tick skipped because no source changed. Read them from a separate script that imports the model file, which must contain no queries: select the properties passed to `solve_for` directly, and anything the Problem declares (the status and other accessors, marginals, the `in_conflict` predicates) through a relationship the model file defines from it before deploying (`rai-prescriptive-problem` > Deploy Mode), never by a direct select or `solve_info()`. `primal_status` and `conflict_status` have no accessor to define one from. With `deployment.auto_deploy: true` the first query in a fresh process deploys first, so a read-only session sets `auto_deploy: false`. Request marginals and conflicts at registration: `configure(sensitivity=True)`, `configure(conflict=True)`. Give SQL consumers Concepts defined from the results, the termination status included (`problem.termination_status()` is usable in rules); the solver's own tables are internal.
+A Problem registered with `configure()` (`rai-prescriptive-problem` > Deploy Mode) has results only after a refresh, and each refresh re-solves, except a scheduled tick skipped because no source changed. Read them from a separate script that imports the model file, which must contain no queries: select the properties passed to `solve_for` directly, and read the status, objective and the rest of `SolveInfoData` with `problem.solve_info()`, which needs `problem.install_solve_info()` in the model file; `display()` likewise needs `install_display()`. Marginals and the `in_conflict` predicates stay internal, so a direct select of one fails. A rule that writes a value computed from a solved value or reduced cost onto a concept the Problem reads, such as `Item.double(Item.x * 2)`, does not work deployed: the deploy fails with `[Object naming] ... _INTERNAL_STORE_SolverVariables ... was not registered before it was rendered`. Put a value computed from solved values on a concept of its own instead: with `Report` identified by `id`, `model.define(Report.new(id=Item.id, double=Item.x * 2)).where(Item)` reads back deployed. Read marginals and conflict flags from an interactive solve; a relationship of your own defined from a total over all entities or a scalar such as `problem.objective_value()` also works deployed. `verify()` is for interactive solves. With `deployment.auto_deploy: true` the first query in a fresh process deploys first, so a read-only session sets `auto_deploy: false`. Request conflict detection at registration: `configure("highs", conflict=True)`. SQL consumers read the status from the `<name>_solve_info` view, and `problem.termination_status()` is usable in rules. The solver's own tables are internal.
 
-**A table alone never says whether its plan is current or optimal** (observed on 1.31.1):
+**A table alone never says whether its plan is current or optimal** (observed on 1.31.1; the no-point row on 2.3.0 and 2.4.0):
 
 | Last refresh | Plan tables | The only marker |
 |---|---|---|
-| Solver returned INFEASIBLE | Rows kept; every value derived from a decision is null | `termination_status` INFEASIBLE; with `configure(conflict=True)`, `conflict_status` `CONFLICT_FOUND` and the conflict predicates populated, or `NOT_SUPPORTED` / `FAILED` (Infeasible diagnosis) |
-| Solver hit `time_limit_sec` | The point the solver stopped at, shaped exactly like an optimal plan | `termination_status` TIME_LIMIT; the plan is usable only if `primal_status` is FEASIBLE_POINT, which has no accessor to define a relationship from, so the script below rejects it |
+| Solver returned no point (`num_points` 0), e.g. INFEASIBLE | No values written: a `solve_for` property has no rows and its deployed view is empty. A select of the property, such as `model.select(Factory.id, Factory.x_produce)`, still returns a row per entity with a null value | `num_points` 0, not the status alone: an INFEASIBLE solve can return a point. For INFEASIBLE with `configure(..., conflict=True)`, `conflict_status` `CONFLICT_FOUND` and the conflict predicates populated, or `NOT_SUPPORTED` / `FAILED` (Infeasible diagnosis) |
+| Solver hit `time_limit_sec` and returned a point | The point the solver stopped at, shaped exactly like an optimal plan | `termination_status` TIME_LIMIT; the plan is usable only if `solve_info().primal_status` is FEASIBLE_POINT |
 | Refresh failed before the solver began writing results (e.g. the PAT was removed or expired: `job could not be created (RAIERR:1000)`) | **The previous successful run's results and everything derived from them**, the status included | Only the refresh state: `REFRESH_STATUS()` reports `FAILED` with the error |
 
-So before trusting a plan, check that `CALL <internal_schema>.REFRESH_STATUS()` reports `SUCCEEDED` and that `termination_status` is one you accept (Status Interpretation: on MiniZinc, an `OPTIMAL` whose `solve_time_sec()` reached the limit is a cut-off incumbent). Outputs are rewritten table by table, so a read that overlaps a refresh can mix two runs. The script below rejects a read once the status shows a refresh started, but a refresh can record its start after its first writes, so for a read that must be consistent also make sure no refresh can start during it (no schedule due, no manual refresh). A read script next to the user's deploy-mode model file (here the Quick Reference model of `rai-prescriptive-problem`, completed with its imports and sources and registered with `configure()`):
+So before trusting a plan, check that `CALL <internal_schema>.REFRESH_STATUS()` reports `SUCCEEDED` and that `termination_status` is one you accept (Status Interpretation: on MiniZinc, an `OPTIMAL` whose `si.solve_time_sec` reached the limit is a cut-off incumbent). Outputs are rewritten table by table, so a read that overlaps a refresh can mix two runs. The script below rejects a read once the status shows a refresh started, but a refresh can record its start after its first writes, so for a read that must be consistent also make sure no refresh can start during it (no schedule due, no manual refresh). A read script next to the user's deploy-mode model file (here the Quick Reference model of `rai-prescriptive-problem`, completed with its imports and sources and registered with `configure()`):
 
 ```python
 import os, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 os.chdir(HERE); sys.path.insert(0, HERE)   # finds raiconfig.yaml and model.py from any working directory
 from relationalai.config import SnowflakeConnection, create_config
-from model import model, Lane, RunStatus   # RunStatus: rai-prescriptive-problem > Deploy Mode
+from model import model, Lane, problem   # the model file calls problem.install_solve_info()
 
 session = create_config().get_session(SnowflakeConnection)
 def refresh_state():
     return [(r["SCHEDULE_NAME"], r["STATUS"], r["LAST_RUN_STARTED_AT"], r["ERROR"])
             for r in session.sql("CALL <internal_schema>.REFRESH_STATUS()").collect()]
 before = refresh_state()
-if any(status != "SUCCEEDED" for _, status, _, _ in before):   # the tables may hold an older plan
+if not before or any(status != "SUCCEEDED" for _, status, _, _ in before):   # the tables may hold an older plan
     sys.exit(f"plan not current: {before}")
-status = model.select(RunStatus).to_df().iloc[:, 0].tolist()   # [] until a refresh has solved
-if status != ["OPTIMAL"]:
-    sys.exit(f"no optimal plan: {status}")
+si = problem.solve_info()   # termination_status None until a refresh has solved
+if (si.error or si.termination_status not in ("OPTIMAL", "TIME_LIMIT")
+        or si.primal_status != "FEASIBLE_POINT"):
+    sys.exit(f"no usable plan:\n{si}")
 df = model.select(Lane.item_id, Lane.src_id, Lane.flow).to_df()
 if refresh_state() != before:                                   # a refresh started during the read
     sys.exit("a refresh ran during the read; read again")
 print(df)
+print(si)   # gap and the rest; judge them by Status Interpretation
 ```
 
 ### Post-solve constraint verification
@@ -316,7 +317,7 @@ Duals *rank* what to perturb; scenarios *quantify* the result. Treat scenarios a
 | Constraint family without a declared key | Back-pointers are declared, not inferred (`name=` is display-only) | `satisfy(..., keyed_by={"nutrient": Nutrient})` at formulation time; read via `con.nutrient` |
 | `FDError` on a `keyed_by` constraint | Declared keys don't uniquely determine the instance (family wider than key, or two conjuncts sharing keys) | Add missing key(s), or split multi-conjunct `require` into one `satisfy` per conjunct |
 | Sweep moves an unnamed boundary with the swept threshold | Structure (band width, offset) inherited from a sibling analysis instead of re-derived | Vary only the named parameter; restate the partition at each value; state the chosen reading (see Sensitivity Analysis) |
-| Silent: missing or null data leaves variables / constraints ungrounded, or makes the solve INFEASIBLE | A null produces no tuple, so a variable grounds no row for that entity; a constraint row with no value is dropped on releases through 2.0.0 and exported always false on later ones | Completeness checks before solve: `rai-prescriptive-problem/references/pre-solve-validation.md` |
+| Silent: missing or null data leaves variables / constraints ungrounded, or makes the solve INFEASIBLE | A null produces no tuple, so a variable grounds no row for that entity; a constraint row with no value cannot hold, so the problem is infeasible | Completeness checks before solve: `rai-prescriptive-problem/references/pre-solve-validation.md` |
 | Different plan on re-run, same objective | Alternate optima | Add a tie-breaking secondary term or symmetry-breaking constraints if one plan must be reproducible |
 
 ---

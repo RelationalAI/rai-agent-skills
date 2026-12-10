@@ -22,12 +22,12 @@ match_source = model.data([
     {"ID": 3, "SRC_A": 1000.00, "SRC_B": 1150.00, "DESC": "major delta"},
     {"ID": 4, "SRC_A": 5000.00, "SRC_B": 3500.00, "DESC": "critical delta"},
 ])
-model.define(
-    m := Match.new(id=match_source.ID),
-    m.source_a_amount(match_source.SRC_A),
-    m.source_b_amount(match_source.SRC_B),
-    m.description(match_source.DESC),
-)
+model.define(Match.new(
+    id=match_source.ID,
+    source_a_amount=match_source.SRC_A,
+    source_b_amount=match_source.SRC_B,
+    description=match_source.DESC,
+))
 
 # --- Reconciliation Rule ---
 # NL: "Flag matched records where the two source amounts differ by more than $0.01"

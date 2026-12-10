@@ -26,4 +26,4 @@ Teardown refuses in two upgrade states, deleting nothing:
 A 1.x op log can't replay if the model annotated a relationship with `synthetic` or `computed_by` (`[OPLOG-INCOMPAT-001]` or `[OPLOG-INCOMPAT-002]`).
 
 - **Root model with the default `oplog.auto_recover`:** deploy warns and continues, and the next deploy rebuilds the history from source. Don't tear down, even though the message says to.
-- **`auto_recover: false`:** deploy fails, and an ordinary redeploy replays the same log. Check `rai --version` meets the `rai-setup` minimum (older releases drop the schemas), then run `rai models teardown --force`, which removes managed data, and deploy afresh. Bare `teardown` is a dry run.
+- **`auto_recover: false`:** deploy fails, and an ordinary redeploy replays the same log. Check `rai --version` meets the `rai-setup` minimum (some earlier releases drop the schemas), then run `rai models teardown --force`, which removes managed data, and deploy afresh. Bare `teardown` is a dry run.

@@ -126,7 +126,7 @@ rights = union(
 select(Person.name, rights).to_df()
 ```
 
-**Not for decision-variable totals.** A union is a set, so equal decision values count once in PyRel while the solver counts every term. Add separate sums instead, `(sum(A.x) | 0.0) + (sum(B.x) | 0.0)`, defaulting each potentially empty one outside its aggregate (`| 0` in an `Integer` problem), because one missing term drops the whole objective. `min`/`max` over a union, and data-only aggregates over one, are fine. Key bare decision refs by their entities (`sum(f, xf).where(f.flow_var(xf))`) and name inner group keys in nested totals. Full rule: `rai-prescriptive-problem/references/known-limitations.md` § Decision-variable aggregate agreement.
+**Not for decision-variable totals.** A union is a set, so equal decision values count once in PyRel while the solver counts every term. Add separate sums instead, `(sum(A.x) | 0.0) + (sum(B.x) | 0.0)`, defaulting each potentially empty one outside its aggregate (`| 0` in an `Integer` problem), because one missing term leaves the whole objective with no value, and `solve()` then raises `ValueError`. `min`/`max` over a union are fine. A data-only `sum` or `count` over a union runs, but it also counts equal values once (costs 2.0, 3.0 and 2.0 sum to 5.0), so add separate sums there too when you mean a total. Key bare decision refs by their entities (`sum(f, xf).where(f.flow_var(xf))`) and name inner group keys in nested totals. Full rule: `rai-prescriptive-problem/references/known-limitations.md` § Decision-variable aggregate agreement.
 
 **Rule:** All branches in a `union()` must return the same number of values (same "shape"). A bare relation call (e.g., `a.parents(c)`) returns 1 value, while `where(...)` without `select()` returns 0 (a filter). Mixing these causes `[Inconsistent branches] All branches in a Union must have the same number of returned values`. Similarly, two Fragments with different numbers of `select()` columns are incompatible. Fix by making all branches return the same count: either chain relation calls so all branches return values, or wrap all branches in `where(...)` so all return Fragments with matching `select()` columns.
 
@@ -157,6 +157,8 @@ status = User.status | "missing"               # default if property absent
 total = count(Person.age) | 0                    # default for empty aggregation
 value = (Person.coolness + Person.age) | 0       # default for expression
 ```
+
+`x.or_(d)` is the method form of `x | d` (and `c.and_(d)` of `c & d`). It needs no parentheses inside a larger expression: `sum(A.v).or_(0) + sum(B.v).or_(0)`, where `|` needs `(sum(A.v) | 0) + (sum(B.v) | 0)` because `+` binds tighter than `|`.
 
 **If-then-else chains (ordered priority):**
 
@@ -314,13 +316,11 @@ class OrderStatus(model.Enum):
     ACTIVE = 1   # wrapped values are arbitrary; lookup() matches member NAMES
     CLOSED = 2
 
+Order = model.Concept("Order", identify_by={"id": Integer})
 Order.status = model.Property(f"{Order} has {OrderStatus:status}")
 
 src = model.data(read_csv("orders.csv"))
-model.define(
-    o := Order.new(id=src.id),
-    o.status(OrderStatus.lookup(src.status)),   # CSV "ACTIVE" -> OrderStatus.ACTIVE
-)
+model.define(Order.new(id=src.id, status=OrderStatus.lookup(src.status)))   # CSV "ACTIVE" -> OrderStatus.ACTIVE
 ```
 
 Read the label back in queries with `.name`:

@@ -1,6 +1,6 @@
 ---
 name: rai-graph-analysis
-description: Graph algorithm selection and execution on PyRel v1 models — construction from ontology patterns, parameter tuning, and result extraction. Use for questions about a network's structure — centrality and importance, community detection, connectivity and components, reachability and dependencies, shortest paths and distance, node similarity, and variable-length path enumeration (where the route itself is the answer).
+description: Graph algorithm selection and execution on PyRel v1 models — construction from ontology patterns, parameter tuning, and result extraction. Use for questions about a network's structure — centrality and importance, community detection, connectivity and components, reachability and dependencies, shortest paths and distance, node similarity, and path queries on the ontology (whether two entities are connected, one route per pair, how many routes, or the routes themselves).
 ---
 
 # Graph Analysis
@@ -73,6 +73,7 @@ graph = Graph(
     model,
     directed=True|False,          # Edge directionality
     weighted=True|False,          # Whether edges carry weights
+    name="supply_net",            # an unnamed graph warns
 )
 Node, Edge = graph.Node, graph.Edge
 # Define nodes and edges manually with Edge.new(src=..., dst=...)
@@ -86,6 +87,7 @@ graph = Graph(
     directed=True|False,
     weighted=True|False,
     node_concept=MyConcept,       # All instances of MyConcept become nodes; graph.Node is bound to MyConcept
+    name="my_graph",
 )
 Node, Edge = graph.Node, graph.Edge
 # graph.Node IS MyConcept — properties assigned to graph.Node are directly available on MyConcept
@@ -104,13 +106,14 @@ graph = Graph(
     edge_src_relationship=Transaction.payer,        # Source endpoint
     edge_dst_relationship=Transaction.payee,        # Destination endpoint
     edge_weight_relationship=Transaction.amount,    # Edge weight (required when weighted=True)
+    name="transactions",
 )
 ```
 
 **Important:**
 - When using `edge_concept`, you must also pass `node_concept`, `edge_src_relationship`, and `edge_dst_relationship`. Add `edge_weight_relationship` when the graph is weighted.
 - **Weights must be floats.** Use `floats.float()` to cast from other numeric types: `weight=floats.float(Transaction.amount)`.
-- **Note:** `edge_src_relationship`, `edge_dst_relationship`, and `edge_weight_relationship` accept only a `Relationship` or `Chain` — not a `Property`, not an `Expression`. If your ontology models the link as a `Property` (e.g., `f"{Edge} from {Node:source}"`), or if you need to cast (`floats.float(...)`), use Pattern 1 or 2 with manual `Edge.new(src=..., dst=..., weight=...)` instead. Pattern 3 will fail silently with a model warning and produce 0 edges.
+- **Note:** each of these three parameters takes a binary attribute of the edge concept: `edge_src_relationship` and `edge_dst_relationship` one that points to the node concept (`Route.origin`, `Route.destination`), `edge_weight_relationship` one that points to `Float` (`Route.cost`). Each may be declared as a `Relationship`, a `Property` or an `identify_by` field. An expression such as `floats.float(Route.cost)` raises `TypeError` when the graph is built, and a weight that is not `Float` raises `ValueError`. For an Integer weight, define a `Float` property on the edge concept from it (`model.define(Route.cost_f(floats.float(Route.cost)))`), or build the edges with Pattern 1 or 2 (`Edge.new(src=..., dst=..., weight=floats.float(...))`).
 
 ### `Graph` constructor `aggregator` parameter guidance
 
@@ -134,6 +137,7 @@ graph = Graph(
 | **Distance** | `distance()`, `diameter_range()` | `(start, end, length)` | Shortest paths, network diameter |
 | **Similarity** | `jaccard_similarity()`, `cosine_similarity()`, `adamic_adar()`, `preferential_attachment()` | `(node1, node2, score)` | Entity comparison, link prediction |
 | **Clustering** | `local_clustering_coefficient()`, `average_clustering_coefficient()`, `triangle_count()`, `triangle()`, `unique_triangle()` | `(node, value)` or `(n1, n2, n3)` | Local density, tightness |
+| **Path queries** (PREVIEW, no `Graph`) | On `pattern = model.path(src, ..., dst)`: `.exists()`, `.any().per(src, dst).paths()`, `.any_shortest().per(src, dst).paths()`, `.all_shortest().per(src, dst).count()`, `.all_shortest().per(src, dst).paths()`, `.all().count()`, `.all().paths()` | condition on `(src, dst)`; count; or one `Path` per path | Connectivity, one route per pair, route counts, the routes themselves. See [paths.md](references/paths.md) |
 
 **Bridge edges (edge-side single points of failure) have no named primitive — don't loop a WCC per candidate edge; collapse to one layered WCC.** See [Collapsing per-scenario connectivity checks](references/algorithm-selection.md#collapsing-per-scenario-connectivity-checks-into-one-wcc).
 
@@ -182,7 +186,7 @@ Once you know what nodes and edges you need, scan the ontology for these structu
 | Ontology Signal | What to Look For | How It Becomes Edges |
 |-----------------|-----------------|---------------------|
 | **Direct relationship** | Concept A has a relationship to Concept B (or to itself) | The relationship itself is an edge — use `Edge.new(src=a, dst=b)` |
-| **Intermediary concept** | A concept C with two relationships pointing to the same node type (e.g., `source` and `destination` both referencing Concept A) | Each instance of C becomes an edge between the two endpoints — use `Edge.new()` or `edge_concept` (`edge_concept` only when the src/dst are `Relationship`s) |
+| **Intermediary concept** | A concept C with two relationships pointing to the same node type (e.g., `source` and `destination` both referencing Concept A) | Each instance of C becomes an edge between the two endpoints — use `Edge.new()` or `edge_concept` |
 | **Shared attribute** | Two instances of Concept A both relate to the same instance of Concept B (e.g., two users sharing an address, two customers ordering the same product) | Co-occurrence — entities sharing an attribute are connected. Requires `id <` guard to prevent duplicates |
 | **Self-referencing** | A concept with a relationship back to itself (e.g., `parent`, `reports_to`, `depends_on`, `subcomponent`, `follows`) | Instance-to-instance edges within one concept — may be acyclic (hierarchies, DAGs) or contain cycles |
 | **Multi-concept co-occurrence** | Multiple distinct attributes shared between entities (e.g., shared address OR shared phone OR shared email) | Each shared attribute type creates edges — combine in a single graph for richer connectivity |
@@ -256,7 +260,7 @@ For per-algorithm deep dives (parameters, output shapes, interpretation, compati
 Canonical assign → bind → query skeleton:
 
 ```python
-graph = Graph(model, directed=False, weighted=True, node_concept=MyConcept, aggregator="sum")  # match flags to the algorithm (Step 7 pre-flight): eigenvector needs directed=False
+graph = Graph(model, directed=False, weighted=True, node_concept=MyConcept, aggregator="sum", name="my_graph")  # match flags to the algorithm (Step 7 pre-flight): eigenvector needs directed=False
 model.define(graph.Edge.new(src=..., dst=..., weight=...))                  # define edges
 graph.Node.score = graph.eigenvector_centrality()                           # execute — substitute any algorithm
 model.where(graph.Node == MyConcept).define(MyConcept.score(graph.Node.score))  # bind back
@@ -285,12 +289,12 @@ The question determines which construction to use — the same ontology can yiel
 
 ```python
 # Entity-level: direct relationship between concepts
-graph = Graph(model, directed=True, weighted=False, node_concept=Business)
+graph = Graph(model, directed=True, weighted=False, node_concept=Business, name="business_flow")
 b1, b2 = Business.ref(), Business.ref()
 model.where(b1.ships_to(b2)).define(graph.Edge.new(src=b1, dst=b2))
 
 # Infrastructure-level: edges from intermediary concept
-graph = Graph(model, directed=False, weighted=True, node_concept=Site, aggregator="sum")
+graph = Graph(model, directed=False, weighted=True, node_concept=Site, aggregator="sum", name="site_net")
 op = Operation.ref()
 model.where(
     op.source_site(site1 := Site.ref()),
@@ -298,7 +302,7 @@ model.where(
 ).define(graph.Edge.new(src=site1, dst=site2, weight=op.shipment_count))
 
 # Co-occurrence: shared attribute (id < guard prevents duplicates)
-graph = Graph(model, directed=False, weighted=True, node_concept=Customer, aggregator="sum")
+graph = Graph(model, directed=False, weighted=True, node_concept=Customer, aggregator="sum", name="co_purchase")
 left_order, right_order = Order.ref(), Order.ref()
 model.where(
     left_order.product == right_order.product,
@@ -322,7 +326,7 @@ For detailed patterns (multi-intermediary, hierarchy, self-referencing, multi-gr
 |-----------|--------|-------------|
 | `directed` | `True` | Promote to directed only when the question is about flow, dependency, or causality — i.e., the edge's direction has semantic meaning the answer depends on. |
 | | `False` | **Default.** Symmetric relationships, co-occurrence, infrastructure connectivity, similarity. |
-| `weighted` | `True` | Promote to weighted only when an edge-property quantity is **explicitly named in the question**. Don't add weights speculatively because a numeric column on the edge "looks relevant" — for community detection in particular, weighting changes the partition. **Weights must be floats** — cast with `floats.float()`. |
+| `weighted` | `True` | Promote to weighted only when an edge-property quantity is **explicitly named in the question**. Don't add weights speculatively because a numeric column on the edge "looks relevant" — for community detection in particular, weighting changes the partition. **Weights must be floats** — cast with `floats.float()` in `Edge.new()`, or define a `Float` property on the edge concept for `edge_concept`. |
 | | `False` | **Default.** Only connection existence matters. |
 | `aggregator` | `"sum"` | **Only supported alternative** to the default `None`. Collapses multi-edges by summing weights. Only use when multi-edges are expected — see [Aggregator guidance](#graph-constructor-aggregator-parameter-guidance). |
 | `node_concept` | Concept | Which concept forms nodes. Required with `edge_concept`. Optional otherwise (inferred from edges). |
@@ -374,6 +378,22 @@ graph.Node.community = graph.weakly_connected_component()
 df = model.select(User.name, User.community).to_df()
 ```
 
+### With deployments enabled
+
+With a `deployment` config, which local DuckDB execution also uses, queries read only the model's own concepts and relationships. Selecting a graph output the model has not bound, such as `model.where(graph.degree()(node, d)).select(node, d).to_df()` or `graph.num_edges().inspect()`, raises `UnpublishedQueryOutput`. Read results through the assign → bind flow above, or define a relationship of your own from the output in the model you deploy and select that:
+
+```python
+EdgeCount = model.Relationship(f"graph has {Integer:n} edges")
+model.define(EdgeCount(graph.num_edges()))
+model.select(EdgeCount).to_df()  # on a manual deploy, in a read script run after deploying
+```
+
+Algorithms routed to the Logic reasoner run only on Snowflake. They include PageRank, `eigenvector_centrality`, `betweenness_centrality`, `weakly_connected_component`, `is_connected`, `is_acyclic`, `reachable`, `distance`, `diameter_range`, `jaccard_similarity`, `cosine_similarity`, `adamic_adar`, `louvain`, `infomap` and `label_propagation`. Locally, once a model defines one, its queries raise `SnowflakeMissingConfigValuesException`; `degree` and `triangle_count` run locally.
+
+Pair-valued results such as similarity follow [result-extraction.md](references/result-extraction.md#with-deployments-enabled).
+
+Name each graph (`Graph(model, ..., name="supply_net")`): the name prefixes the objects the graph deploys, such as its Edge view `SUPPLY_NET_EDGE`. An unnamed graph warns and deploys as `graph1`, `graph2`, ...
+
 ### Community labels → concept entities
 
 ```python
@@ -393,13 +413,16 @@ model.where(graph.Node == Customer).define(
 ### Validation
 
 ```python
-graph.num_nodes().inspect()  # 0 = edge definitions don't match data
-graph.num_edges().inspect()  # 0 = relationship/join path is wrong
-
-# .inspect() prints and returns None — for an assertion or any Python-side
-# check, fetch the scalar through a query:
-n_edges = int(model.select(graph.num_edges().alias("n")).to_df()["n"].iloc[0])
-assert n_edges > 0
+# Counts through relationships of your own: selecting graph.num_edges() directly
+# raises with deployments enabled (local DuckDB included). On a manual deploy,
+# define them in the model file and read them after deploying.
+NodeCount = model.Relationship(f"graph has {Integer:n} nodes")
+EdgeCount = model.Relationship(f"graph has {Integer:n} edges")
+model.define(NodeCount(graph.num_nodes()), EdgeCount(graph.num_edges()))
+n_nodes = int(model.select(NodeCount).to_df().iloc[0, 0])  # 0 = edge definitions don't match data
+n_edges = int(model.select(EdgeCount).to_df().iloc[0, 0])  # 0 = relationship/join path is wrong
+print(f"{n_nodes} nodes, {n_edges} edges")
+assert n_edges > 0  # for a graph expected to have edges
 ```
 
 For per-algorithm query patterns (binary, ternary, reachability, similarity filtering, aggregation), see [result-extraction.md](references/result-extraction.md).
@@ -432,18 +455,19 @@ model.where(Site.centrality_score < 0.1).define(Site.is_at_risk())
 |---------|-------|-----|
 | `louvain()` fails on directed graph | Louvain requires undirected | Set `directed=False` or use `infomap()` for directed |
 | Empty graph (no edges) | Edge definition doesn't match data — wrong relationship or join path | Verify edge source/destination properties exist and have data; query edge count before running algorithms |
-| 0 edges from a multi-argument relationship | Endpoints bound from a relationship packing several positional fields, with the slots in the wrong order — the binding matches no rows | Confirm the field order with `inspect.fields(rel)` before binding, and check `graph.num_edges().inspect()` immediately after defining edges. Binding endpoints from raw source columns (`node.id == table.col`) is a reliable fallback when the field order is ambiguous |
+| 0 edges from a multi-argument relationship | Endpoints bound from a relationship packing several positional fields, with the slots in the wrong order — the binding matches no rows | Confirm the field order with `inspect.fields(rel)` before binding, and check the edge count ([Validation](#validation)) immediately after defining edges. Binding endpoints from raw source columns (`node.id == table.col`) is a reliable fallback when the field order is ambiguous |
 | `Int128Array` errors in pandas or `model.data()` | Community detection IDs (Louvain, Infomap) are always Int128 — incompatible with pandas ops and `model.data()` type inference | Cast: `df["col"] = df["col"].astype(int)` before pandas operations and before passing to `model.data()`. WCC is different — its output is a Node, not an integer: via shorthand the column arrives as string hashes (`.astype(str)`), via direct-query `comp_ref.id` it inherits the node's identifier type — Int128 when `identify_by={"id": Integer}` (cast with `.astype(int)`), a plain string column otherwise. See [result-extraction.md](references/result-extraction.md#int128array-from-rai) |
 | Duplicate/self-loop edges | Missing guard in co-occurrence pattern | Add `left.id < right.id` to `.where()` clause |
 | `aggregator` missing | Weighted graph with multi-edges requires aggregator for parallel edges | Add `aggregator="sum"` — but only when multi-edges are expected (see [Aggregator guidance](#graph-constructor-aggregator-parameter-guidance)) |
 | Parallel edges mask bridges | Two edges between the same node pair mean removing one doesn't disconnect the pair — neither is a true bridge | Before reporting bridges, check whether the underlying data has parallel edges between the same endpoints. Do not collapse with `aggregator="sum"` before bridge detection — that merges parallel edges into one, making the single result appear to be a bridge when physically it isn't. For the recipe, see [Collapsing per-scenario checks](references/algorithm-selection.md#collapsing-per-scenario-connectivity-checks-into-one-wcc) |
 | Reaching for an external Python graph library when the algorithm isn't in the cheat sheet | Common reflex when the named primitive doesn't exist (e.g., bridge edges, edge betweenness) — but switching to NetworkX/igraph loses the concept binding that lets results feed downstream rules and optimization on the same model, and forces a pandas round-trip back into the model | First check whether the question can be expressed compositionally with the existing primitives — for example, bridge edges fall out of a single layered WCC. If the reflex is driven by *scale* (a per-scenario loop is slow), collapse the scenarios into one layered graph + one WCC rather than leave the reasoner — see [Collapsing per-scenario connectivity checks](references/algorithm-selection.md#collapsing-per-scenario-connectivity-checks-into-one-wcc) |
 | Weight type error | Weights must be floats, but property is Integer/Number | Cast with `floats.float(property)` in Edge.new weight parameter |
-| `ValueError: edge_weight_relationship must have type Float, is Number(38,0)` | Weight property is Integer (count, duration in seconds, etc.), but graph weights must be Float | Cast inline with `weight=floats.float(Entity.int_prop)` in `Edge.new()`, or define a Float-typed derived property on the node concept |
+| `ValueError: The second field of the edge_weight_relationship relationship must have type Float, but is Number(38,0)` | Weight property is Integer (count, duration in seconds, etc.), but graph weights must be Float | Cast inline with `weight=floats.float(Entity.int_prop)` in `Edge.new()`, or define a Float-typed derived property on the edge concept for `edge_concept` |
 | Centrality all equal / graph too dense | Two causes: (1) co-occurrence edges built on shared attribute values rather than shared specific entities produce near-complete graphs; (2) even with correct edges, all nodes have identical connectivity | (1) Build edges from shared specific entities (same FK value), not shared attribute categories; (2) add weighted edges to differentiate. If centrality is still uniform after both fixes, the underlying data may lack structural bottlenecks |
 | Similarity produces too many results | O(n^2) output for n nodes | Use [domain constraints](#domain-constraints) to limit computation: e.g. `graph.jaccard_similarity(from_=seed_nodes)`. If you need the full relationship, filter by minimum threshold or limit to top-k per node after `full=True`. |
 | Reachability on undirected connected graph gives trivial results | On undirected connected graphs, all nodes are reachable from all others — results aren't useful | Set `directed=True` for meaningful reachability/impact analysis. (On disconnected undirected graphs, reachable can still be useful for discovering components for specific nodes.) |
 | Wrong node concept | Using intermediary concept as nodes instead of entity concept | Intermediary concepts form edges, not nodes — e.g., `Operation` is an edge between `Site` nodes |
+| `UnpublishedQueryOutput` selecting an algorithm's output or `graph.num_edges()` | Deployments enabled (deploy mode or local DuckDB): queries read only the model's own concepts and relationships | Assign to `graph.Node` and bind, or define a relationship of your own in the deployed model and select it ([With deployments enabled](#with-deployments-enabled)) |
 | Graph results not visible on original concept | Results bound to `graph.Node` but not to the source concept | Add explicit binding: `model.where(graph.Node == MyConcept).define(...)` |
 | `TypeError` with large local models | In local execution mode, models with many (200+) Relationships in scope alongside a Graph can exceed type inference limits, producing a `TypeError` | First try: isolate the Graph in a separate script/model that imports only the concepts the Graph needs, reducing the type inference scope. Fallback: keep large datasets as pandas DataFrames for Python-side analysis. This limitation is specific to local execution; Snowflake-backed models handle larger schemas. |
 | Empty graph when extending existing model | Script creates `Model("name")` without importing base model definitions — concepts exist but have no instances | Import the base model module (e.g., `from my_model import model, Site`) so base `define()` rules are in scope |
@@ -469,9 +493,10 @@ Each example targets a distinct combination of edge construction, topology, algo
 | Multiple graphs, same model | Multiple Graph instances on same node concept | Weighted + unweighted | Eigenvector + betweenness | Parallel graph views, separate Edge defs | [multi_graph_same_model.py](examples/multi_graph_same_model.py) |
 | Jaccard similarity | Co-occurrence edges via shared attribute | Undirected, unweighted | Jaccard similarity | Top-k similar pairs extraction | [similarity_jaccard.py](examples/similarity_jaccard.py) |
 | Shortest path distances | `edge_concept` with cost weight | Directed, weighted | Distance | All-pairs shortest paths, filter by source/target | [shortest_path_distance.py](examples/shortest_path_distance.py) |
-| Path enumeration (PREVIEW) | Self-referencing relationship | Cyclic | `path(rel.repeat(min,max)).all().paths()` | Node-sequence projection + simple-path filter | [paths_variable_length_enumeration.py](examples/paths_variable_length_enumeration.py) |
+| Path selectors (PREVIEW) | Self-referencing relationship | Cyclic | `pattern.exists()`, `.any_shortest().per(src, dst).paths()`, `.all_shortest().per(src, dst).count()`, `.all().count()` | Connectivity, one shortest route per pair, and route counts without enumerating paths | [paths_selectors.py](examples/paths_selectors.py) |
+| Path enumeration (PREVIEW) | Self-referencing relationship | Cyclic | `path(Node.rel.repeat(min, max)).all().paths()` | Count first, then node-sequence projection + acyclic-path filter | [paths_variable_length_enumeration.py](examples/paths_variable_length_enumeration.py) |
 | Path scoring along route (PREVIEW) | Binary edge from intermediary | Typed endpoints | `.all().paths()` + `aggregates.sum(...).per(p)` + `p.nodes(idx)` / nested-segment filters | Rank routes by a per-node value aggregated along the path; per-node and only-through filters | [paths_scored_routes.py](examples/paths_scored_routes.py) |
-| Multi-relationship sequence (PREVIEW) | Two distinct relationships in series | Directed | `path(a.rel1, b.rel2).all().paths()` | Route alternating edge types; `p.relationships` reads the per-hop label | [paths_multi_relationship_sequence.py](examples/paths_multi_relationship_sequence.py) |
+| Multi-relationship sequence (PREVIEW) | Two distinct relationships in series | Directed | `path(a.rel1, b.rel2).all().paths()` | Route with edge types in order; `p.relationships` reads the per-hop label | [paths_multi_relationship_sequence.py](examples/paths_multi_relationship_sequence.py) |
 
 ---
 
@@ -483,4 +508,4 @@ Each example targets a distinct combination of edge construction, topology, algo
 | Algorithm selection | Per-algorithm deep dive — when to use, parameters, output shape, complexity, decision guidance | [algorithm-selection.md](references/algorithm-selection.md) |
 | Domain constraints | Why they matter, which relationships support which keywords, `full=True` guard rationale, worked constrained-similarity example | [domain-constraints.md](references/domain-constraints.md) |
 | Result extraction | Query patterns for each algorithm output shape, model binding, DataFrame extraction, type handling | [result-extraction.md](references/result-extraction.md) |
-| Path enumeration (PREVIEW) | When the answer is the route itself — variable-length traversal, intermediary→edge, multi-relationship sequences, typed endpoints, point queries, per-path filters, aggregate-a-value-along-route, walk-vs-simple-path. Load for any path-shaped question | [paths.md](references/paths.md) |
+| Path queries (PREVIEW) | Routes between entities on the ontology, no `Graph` needed — which selector to use (`.exists()` for connectivity; `.any().per(src, dst).paths()` / `.any_shortest().per(src, dst).paths()` for one (shortest) route per pair; `.all().count()` / `.all_shortest().per(src, dst).count()` for route counts; `.all_shortest().per(src, dst).paths()` / `.all().paths()` for every shortest route / every route), pattern construction (intermediary→edge, higher-arity edges, relationships in series, unions), where to put filters, aggregate-a-value-along-route, walk and path restrictors. Load for any route-shaped question | [paths.md](references/paths.md) |

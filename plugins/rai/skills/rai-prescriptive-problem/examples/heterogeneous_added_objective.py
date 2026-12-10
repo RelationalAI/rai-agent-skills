@@ -1,6 +1,6 @@
 # Pattern: add cost totals from different concept scopes
 # Key ideas: aggregate each concept's costs separately, then add the totals;
-# default each empty total to zero so it cannot drop the objective.
+# default each empty total to zero so the objective always has a value.
 # Entity keys preserve contributions even when decision values coincide.
 
 from relationalai.semantics import Float, Integer, Model, String, sum

@@ -24,13 +24,13 @@ ticket_source = model.data([
     {"ID": 3, "SUBJECT": "Typo in UI",     "ELAPSED": 20,  "SLA": 168, "RESOLVED": False, "PRIORITY": "low"},
     {"ID": 4, "SUBJECT": "Fixed already",  "ELAPSED": 100, "SLA": 24,  "RESOLVED": True,  "PRIORITY": "high"},
 ])
-model.define(
-    t := Ticket.new(id=ticket_source.ID),
-    t.subject(ticket_source.SUBJECT),
-    t.elapsed_hours(ticket_source.ELAPSED),
-    t.sla_hours(ticket_source.SLA),
-    t.priority(ticket_source.PRIORITY),
-)
+model.define(Ticket.new(
+    id=ticket_source.ID,
+    subject=ticket_source.SUBJECT,
+    elapsed_hours=ticket_source.ELAPSED,
+    sla_hours=ticket_source.SLA,
+    priority=ticket_source.PRIORITY,
+))
 model.where(ticket_source.RESOLVED == True).define(
     Ticket.lookup(id=ticket_source.ID).resolved()
 )

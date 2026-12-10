@@ -28,10 +28,10 @@ function, so it also needs `USAGE` on the EAI and on the secret's database and s
 on the secret, granted again after every rotation. Any role holding `<PAT_ROLE>` can read the
 plaintext token; give no other role `READ` on the secret.
 
-Create the deployment schema as the deploying role, then grant on it, then deploy: those grants
-must be in before the first refresh (on 1.36.0 the internal-schema grants can only follow the deploy,
-below). Create only the schema; the deploy creates its own tables and will not overwrite objects
-it did not create.
+Create the deployment schema and the internal schema as the deploying role, grant on the internal
+schema, then deploy: those grants must be in before the first refresh (Internal schema, below). Create
+only the schemas; the deploy creates its own tables and will not overwrite objects it did not
+create.
 
 **Network policy.** Snowflake accepts a PAT login only under a network policy, and the one that
 applies to the PAT user must let in the solver's compute pools. Never open public IP access or
@@ -74,30 +74,31 @@ and its rotated copy (`SHOW USER PROGRAMMATIC ACCESS TOKENS FOR USER <PAT_USER>`
 | `[Unknown Table] Failed to fetch schema for table '<...>'` | The deploying role lacks `USAGE` on the source database or schema, or `SELECT` on the table |
 | `Unknown user-defined function <app>.API.USE_INDEX` | The model role lacks the app's `RAI_USER` application role: its setup procedure returned a `WARNING`, for example for an app installed under another name |
 | `Prescriptive reasoner already exists but does not match requested configuration` | A reasoner with that name exists at another size or settings; match `reasoners.prescriptive.size`, or name another |
-| The solve fails with a generic `connector.other` | The error alone does not separate a PAT, network-policy or grant cause. Look in the PAT user's query history (`INFORMATION_SCHEMA.QUERY_HISTORY_BY_USER(USER_NAME => '<PAT_USER>')`, as ACCOUNTADMIN) for a grant `<PAT_ROLE>` or the app lacks (`USAGE` on `<PAT_WAREHOUSE>`, or on 1.36.0 the internal schema, below), in login history for a failed PAT login, and on a development-mode app in the service log for its owner role lacking the app's caller grants (the page's development-mode note) |
+| The solve fails with `connector.snowflake.sql_error: operation=execute Snowflake SELECT table=Variables snowflake_code=002003 sqlstate=02000: Object does not exist or not authorized.` (or another input table) | Check the app's caller grants and `<PAT_ROLE>`'s privileges on `<internal_schema>` (Internal schema, below), and that the object exists. Snowflake's own message is in the PAT user's query history (next row) |
+| The solve fails with a generic `connector.other` | The error alone does not separate a PAT, network-policy or grant cause. Look in the PAT user's query history (`INFORMATION_SCHEMA.QUERY_HISTORY_BY_USER(USER_NAME => '<PAT_USER>')`, as ACCOUNTADMIN) for a grant `<PAT_ROLE>` or the app lacks (`USAGE` on `<PAT_WAREHOUSE>` or on `<internal_schema>`), in login history for a failed PAT login, and on a development-mode app in the service log for its owner role lacking the app's caller grants (the page's development-mode note) |
 | Refresh fails at the solver with `job could not be created (RAIERR:1000)` | Seen when the PAT was removed or expired: check `SHOW USER PROGRAMMATIC ACCESS TOKENS FOR USER <PAT_USER>`, then rotate and refresh; no redeploy |
 | A PAT login fails with `390432 Network policy is required` | No network policy applies to the PAT user |
 
-## As of relationalai 1.36.0 (unverified on 2.0, expected to change before GA)
+## Internal schema
 
 - A Problem's own tables (variables, constraints, solver results, `solve_info`) live in
-  `<internal_schema>`, the schema `deployment.identity.internal_schema` names.
-- The app needs caller grants there too. Schema-wide on `<internal_schema>`: caller `USAGE`,
-  `INHERITED CALLER SELECT` on all tables and views, and `INHERITED CALLER READ, WRITE` on all
-  stages (a large result is loaded through a temporary stage there). Per table:
-  `CALLER INSERT, DELETE, TRUNCATE` on each solver result table (`SOLVERRESULT…` in
-  `SHOW TABLES IN SCHEMA <internal_schema>`). Never grant `INSERT`, `DELETE` or `TRUNCATE` there
-  schema-wide: the refresh runs the SQL stored in `<internal_schema>._INTERNAL_PLAN` with the
-  deploying role's full privileges. A separate `<PAT_ROLE>` also needs its own `USAGE`, `SELECT`
-  on all tables and views, and `INSERT, DELETE, TRUNCATE` on each result table, but no stage
-  privilege. The result tables appear at the first deploy and a new Problem adds more, so grant
-  after deploying, re-check after each redeploy, then refresh
-  (`EXECUTE TASK <internal_schema>.REFRESH_<SCHEDULE>`).
-- Upgrading from an earlier release: redeploy, grant, then refresh. A 1.x deployment keeps its
-  `<DEPLOYMENT_SCHEMA>_META` schema as `identity.internal_schema` (see `rai-deployment`). Until the grants exist the
-  solve fails with `connector.other`, and the PAT user's query history shows `Schema
-  '<internal_schema>' does not exist or not authorized. This executable runs with restricted
-  caller's rights`.
+  `<internal_schema>`, the schema `deployment.identity.internal_schema` names (`<target>_META`
+  when `rai models deploy --schema` targets another model; see `rai-deployment`). The solve
+  reads and writes them through the app as `<PAT_ROLE>`, so both need grants there.
+- Before the first deploy, create `<internal_schema>` as the deploying role and apply steps 3 and
+  4 of the page's [Additional setup for the prescriptive reasoner](https://private.relational.ai/early-access/model-deploy-setup#additional-setup-for-the-prescriptive-reasoner):
+  `<PAT_ROLE>`'s ordinary privileges and the app's caller grants on that schema. The
+  `INHERITED CALLER` grants there also cover tables a later deploy or a new Problem adds, so no
+  grant step follows the deploy. Re-apply both steps if the schema is dropped and recreated or
+  the config names another one.
+- Those grants let the app, and a `<PAT_ROLE>` other than the deploying role, insert, delete and
+  truncate in every table of the schema, the deployment's own `_INTERNAL_PLAN` included, whose
+  SQL each refresh runs with the deploying role's full privileges. So grant such a `<PAT_ROLE>`
+  only to users trusted with the deploying role, and keep any other data out of the internal
+  schema.
+- Upgrading from 1.x: set `identity.internal_schema` to the deployment's existing metadata
+  schema (`<DEPLOYMENT_SCHEMA>_META`, or the name its `meta_schema` set; see `rai-deployment`),
+  apply steps 3 and 4 to that schema, then redeploy and refresh.
 - A deploying role without account-level `EXECUTE TASK` fails the deploy with `Could not start
   the model's refresh tasks`: grant it, or make every schedule manual-only, then deploy again.
 - `rai models deploy` blocks until the first refresh ends (`--no-wait` returns first; `--wait`

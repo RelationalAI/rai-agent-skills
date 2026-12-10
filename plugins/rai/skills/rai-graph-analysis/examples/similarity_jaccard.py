@@ -80,7 +80,7 @@ model.define(
 # id < guard prevents duplicate/self-loop edges in co-occurrence pattern.
 # aggregator="sum" collapses multi-edges from multiple shared customers.
 
-graph = Graph(model, directed=False, weighted=False, node_concept=Product, aggregator="sum")
+graph = Graph(model, directed=False, weighted=False, node_concept=Product, aggregator="sum", name="co_purchase")
 
 p1, p2 = Product.ref(), Product.ref()
 left_purch, right_purch = Purchase.ref(), Purchase.ref()

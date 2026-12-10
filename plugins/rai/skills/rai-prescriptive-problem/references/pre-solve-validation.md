@@ -21,7 +21,7 @@ Zero constraints is almost as bad as zero variables. `model.require()` produces 
 - `problem.num_constraints() > 0`
 - Constraint count is proportional to the entities they constrain — e.g., one capacity constraint per facility
 - At least one forcing constraint exists for minimize objectives (a constraint that requires positive variable values, e.g., `sum(Decision.x) >= demand`)
-- **Per-constraint completeness** for any per-entity constraint: assert every entity has a value for each term its body reads. A row with no value is dropped (releases through 2.0.0) or exported always false (later ones), and neither raises. `num_constraints()` is a global check; on releases through 2.0.0 the `satisfy()` ref's row count plus a `display_string` select on the ref localize *which* one is short.
+- **Per-constraint completeness** for any per-entity constraint: assert every entity has a value for each term its body reads. A row with no value cannot hold, so the problem is infeasible, and nothing raises before the solve. `num_constraints()` is a global check; `problem.display()` shows each such row as an always-false row such as `1.0 <= 0.0` under its `satisfy()` name.
 
 ### Cardinality checks
 

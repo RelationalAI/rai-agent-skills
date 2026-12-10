@@ -10,7 +10,7 @@ Remove a deployed model safely. Teardown works whether or not op-log recording i
 
 **It is a dry run by default**: it prints exactly what would be dropped and stops. Re-run with `--force` to perform it.
 
-First check that `rai --version` meets the `rai-setup` minimum: older releases drop the schemas.
+First check that `rai --version` meets the `rai-setup` minimum: some earlier releases drop the schemas.
 
 ```sh
 rai models teardown          # dry run: shows what would be dropped

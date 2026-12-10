@@ -89,6 +89,7 @@ graph = Graph(
     edge_concept=SupplyLink,
     edge_src_relationship=SupplyLink.from_facility,
     edge_dst_relationship=SupplyLink.to_facility,
+    name="supply_links",
 )
 
 graph.num_nodes().inspect()

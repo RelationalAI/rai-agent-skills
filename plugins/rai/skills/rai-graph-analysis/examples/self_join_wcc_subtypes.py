@@ -48,7 +48,7 @@ model.define(User.new(user_data.to_schema()))
 # produces edges between distinct users sharing an identifier -- no separate
 # edge table needed.
 
-graph = Graph(model, directed=False, weighted=False)
+graph = Graph(model, directed=False, weighted=False, name="identity")
 
 Other = User.ref()
 

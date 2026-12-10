@@ -63,6 +63,7 @@ graph = Graph(
     edge_src_relationship=Route.origin,
     edge_dst_relationship=Route.destination,
     edge_weight_relationship=Route.cost,
+    name="route_net",
 )
 
 # --- Run distance() for all-pairs shortest paths ---

@@ -71,7 +71,7 @@ model.define(
 # Two machines are connected if the same technician is qualified for both.
 # The id < guard prevents self-loops and duplicate edges.
 
-graph = Graph(model, directed=False, weighted=False, node_concept=Machine, aggregator="sum")
+graph = Graph(model, directed=False, weighted=False, node_concept=Machine, aggregator="sum", name="machine_deps")
 
 m1, m2 = Machine.ref(), Machine.ref()
 q1, q2 = Qualification.ref(), Qualification.ref()
